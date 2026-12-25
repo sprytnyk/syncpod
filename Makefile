@@ -1,4 +1,4 @@
-.PHONY: build test check format release
+.PHONY: build test check format release clean
 
 VERSION ?= dev
 BUILD = CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)"
@@ -17,3 +17,6 @@ format:
 
 release: check
 	scripts/build-release.sh dist
+
+clean:
+	rm -rf -- dist

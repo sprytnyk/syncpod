@@ -46,4 +46,5 @@ paths for each track. Eject the iPod before unplugging it. [Test results](TESTIN
 
 Build with Go 1.25 or newer using `make build`. The standalone executable is
 `dist/syncpod`. Run `make check` to test it or `make release` to package
-all five builds under `dist/release/`.
+all five builds under `dist/release/`. Run `make clean` to remove the entire
+`dist/` directory, including any saved release files.
