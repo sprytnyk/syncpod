@@ -47,6 +47,21 @@ syncpod ~/Music "/media/$USER/IPOD"
 
 Eject the iPod before unplugging it.
 
+## iPod compatibility
+
+Syncpod needs an existing, unprotected `iTunesDB` (version 48).
+It can't update compressed databases or write either `iTunesSD` format.
+
+| iPod | How music syncing works | Syncpod compatibility |
+|---|---|---|
+| Video 5G / 5.5G | Standard `iTunesDB` | Tested on 5.5G only |
+| Mini 1G / 2G | Standard `iTunesDB` | Potentially compatible |
+| Nano 1G / 2G | Standard `iTunesDB` | Potentially compatible |
+| Nano 3G / 4G / 5G | Additional database protection | Unsupported |
+| Classic 6G / 7G | Additional database protection | Unsupported |
+| Shuffle 1G / 2G | Separate `iTunesSD` playback database | Unsupported |
+| Shuffle 3G / 4G | Different `iTunesSD` format | Unsupported |
+
 [iPod Video 5.5G sync tests and USB speeds](TESTING.txt)
 
 ## Build
