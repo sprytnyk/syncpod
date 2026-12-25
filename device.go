@@ -105,25 +105,49 @@ func trackPath(t itunesdb.Track) string {
 	return strings.ReplaceAll(strings.TrimPrefix(t.Path, ":"), ":", "/")
 }
 
-func createFile(dir *os.Root, path string, source io.Reader, size int) (err error) {
+type createdFile struct {
+	path   string
+	info   fs.FileInfo
+	digest [sha256.Size]byte
+}
+
+func (file createdFile) remove(dir *os.Root) error {
+	digest, err := fileDigest(dir, file.path, int(file.info.Size()))
+	if err != nil {
+		return err
+	}
+	info, err := dir.Lstat(file.path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(file.info, info) || file.digest != digest {
+		return fmt.Errorf("leaving changed file at %s", file.path)
+	}
+	return dir.Remove(file.path)
+}
+
+func createFile(dir *os.Root, path string, source io.Reader, size int) (file createdFile, err error) {
 	f, err := dir.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 	if err != nil {
-		return err
+		return file, err
 	}
-	defer func() {
-		err = errors.Join(err, f.Close())
-		if err != nil {
-			err = errors.Join(err, dir.Remove(path))
-		}
-	}()
-	n, err := io.Copy(f, io.LimitReader(source, int64(size)+1))
-	if err != nil {
-		return err
+	file.path = path
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(source, int64(size)+1))
+	copy(file.digest[:], h.Sum(nil))
+	if err == nil && n != int64(size) {
+		err = fmt.Errorf("size changed while copying %s", path)
 	}
-	if n != int64(size) {
-		return fmt.Errorf("size changed while copying %s", path)
+	if err == nil {
+		err = f.Sync()
 	}
-	return f.Sync()
+	info, statErr := f.Stat()
+	file.info = info
+	err = errors.Join(err, statErr, f.Close())
+	if err != nil && statErr == nil {
+		err = errors.Join(err, file.remove(dir))
+	}
+	return file, err
 }
 
 func verifyFile(dir *os.Root, name string, expected []byte) error {
@@ -147,7 +171,7 @@ func verifyFile(dir *os.Root, name string, expected []byte) error {
 func backupDatabase(dir *os.Root, original []byte) (string, error) {
 	digest := sha256.Sum256(original)
 	name := fmt.Sprintf("%s.%x.bak", databasePath, digest[:8])
-	err := createFile(dir, name, bytes.NewReader(original), len(original))
+	_, err := createFile(dir, name, bytes.NewReader(original), len(original))
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
@@ -157,20 +181,20 @@ func backupDatabase(dir *os.Root, original []byte) (string, error) {
 	return name, syncDir(dir, itunesDir)
 }
 
-func copySong(source, dir *os.Root, s song, t itunesdb.Track) error {
+func copySong(source, dir *os.Root, s song, t itunesdb.Track) (createdFile, error) {
 	f, err := source.Open(s.source)
 	if err != nil {
-		return err
+		return createdFile{}, err
 	}
 	defer f.Close()
-	h := sha256.New()
-	if err = createFile(dir, trackPath(t), io.TeeReader(f, h), s.Size); err != nil {
-		return err
+	file, err := createFile(dir, trackPath(t), f, s.Size)
+	if err != nil {
+		return file, err
 	}
-	if !bytes.Equal(h.Sum(nil), s.digest[:]) {
-		return errors.Join(fmt.Errorf("source changed: %s", s.source), dir.Remove(trackPath(t)))
+	if file.digest != s.digest {
+		return file, errors.Join(fmt.Errorf("source changed: %s", s.source), file.remove(dir))
 	}
-	return nil
+	return file, nil
 }
 
 func install(ctx context.Context, source, dir *os.Root, original, updated []byte, songs []song, targets []itunesdb.Track, progress func(int)) (backup string, err error) {
@@ -184,12 +208,12 @@ func install(ctx context.Context, source, dir *os.Root, original, updated []byte
 	if err != nil {
 		return
 	}
-	var created []string
+	var created []createdFile
 	replaced := false
 	defer func() {
 		if !replaced && verifyFile(dir, databasePath, original) == nil {
-			for _, name := range created {
-				err = errors.Join(err, dir.Remove(name))
+			for _, file := range created {
+				err = errors.Join(err, file.remove(dir))
 			}
 		}
 	}()
@@ -198,11 +222,12 @@ func install(ctx context.Context, source, dir *os.Root, original, updated []byte
 		if err = ctx.Err(); err != nil {
 			return
 		}
-		if err = copySong(source, dir, songs[i], t); err != nil {
-			return
+		file, copyErr := copySong(source, dir, songs[i], t)
+		if copyErr != nil {
+			return backup, copyErr
 		}
-		created = append(created, trackPath(t))
-		changed[filepath.Dir(trackPath(t))] = true
+		created = append(created, file)
+		changed[filepath.Dir(file.path)] = true
 		progress(i + 1)
 	}
 	for d := range changed {
@@ -211,10 +236,11 @@ func install(ctx context.Context, source, dir *os.Root, original, updated []byte
 		}
 	}
 	staged := databasePath + "." + rand.Text() + ".tmp"
-	if err = createFile(dir, staged, bytes.NewReader(updated), len(updated)); err != nil {
+	file, err := createFile(dir, staged, bytes.NewReader(updated), len(updated))
+	if err != nil {
 		return
 	}
-	created = append(created, staged)
+	created = append(created, file)
 	if err = verifyFile(dir, staged, updated); err != nil {
 		return
 	}

@@ -48,7 +48,7 @@ func newDevice(t *testing.T) *os.Root {
 }
 
 func TestInterruptedInstall(t *testing.T) {
-	for _, mode := range []string{"cancel", "collision", "bad backup", "source changed", "database changed"} {
+	for _, mode := range []string{"cancel", "collision", "bad backup", "source changed", "database changed", "replaced copy", "modified copy"} {
 		t.Run(mode, func(t *testing.T) {
 			source, dir := testMusic(t), newDevice(t)
 			original, err := load(dir)
@@ -82,7 +82,16 @@ func TestInterruptedInstall(t *testing.T) {
 				must(t, dir.WriteFile(databasePath, existing, 0600))
 			}
 			_, err = install(ctx, source, dir, original, updated, p.songs, targets, func(i int) {
-				if mode == "cancel" {
+				switch mode {
+				case "cancel":
+					cancel()
+				case "replaced copy", "modified copy":
+					path := trackPath(targets[0])
+					if mode == "replaced copy" {
+						must(t, dir.Remove(path))
+					}
+					existing = bytes.Repeat([]byte{1}, p.songs[0].Size)
+					must(t, dir.WriteFile(path, existing, 0600))
 					cancel()
 				}
 			})
@@ -96,6 +105,10 @@ func TestInterruptedInstall(t *testing.T) {
 			}
 			if mode == "collision" {
 				must(t, verifyFile(dir, trackPath(targets[1]), existing))
+			}
+			if mode == "replaced copy" || mode == "modified copy" {
+				must(t, verifyFile(dir, trackPath(targets[0]), existing))
+				return
 			}
 			if _, err = dir.Stat(trackPath(targets[0])); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatal("incomplete copy left behind")
