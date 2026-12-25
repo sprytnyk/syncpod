@@ -246,7 +246,23 @@ type duplicateKey struct {
 }
 
 func matchKey(m itunesdb.Tags) duplicateKey {
-	return duplicateKey{strings.ToUpper(strings.TrimSpace(m.Artist)), strings.ToUpper(strings.TrimSpace(m.Title)), m.Size}
+	return duplicateKey{
+		artist: strings.ToUpper(strings.TrimSpace(m.Artist)),
+		title:  strings.ToUpper(strings.TrimSpace(m.Title)),
+		size:   m.Size,
+	}
+}
+
+type trackIndex map[duplicateKey][]int
+
+func (seen trackIndex) duplicate(s song) bool {
+	key := matchKey(s.Tags)
+	for _, duration := range seen[key] {
+		if delta := duration - s.Duration; delta >= -1500 && delta <= 1500 {
+			return true
+		}
+	}
+	return false
 }
 
 type plan struct {
@@ -260,7 +276,7 @@ func scan(ctx context.Context, source, device *os.Root, existing []itunesdb.Trac
 	if err != nil {
 		return result, err
 	}
-	seen := map[duplicateKey][]int{}
+	seen := make(trackIndex)
 	for _, t := range existing {
 		key := matchKey(t.Tags)
 		seen[key] = append(seen[key], t.Duration)
@@ -294,15 +310,13 @@ func scan(ctx context.Context, source, device *os.Root, existing []itunesdb.Trac
 			report(path, err)
 			return nil
 		}
-		key := matchKey(s.Tags)
-		for _, duration := range seen[key] {
-			if delta := duration - s.Duration; delta >= -1500 && delta <= 1500 {
-				result.skipped++
-				report(path, nil)
-				return nil
-			}
+		if seen.duplicate(s) {
+			result.skipped++
+			report(path, nil)
+			return nil
 		}
 		result.songs = append(result.songs, s)
+		key := matchKey(s.Tags)
 		seen[key] = append(seen[key], s.Duration)
 		return nil
 	})

@@ -95,26 +95,15 @@ func addSongs(ctx context.Context, o options, source, dir *os.Root, original []b
 	if required+(256<<20) > free {
 		return errors.New("insufficient space with a 256 MiB reserve")
 	}
-	p := colorFor(out)
 	if o.dryRun {
+		label := colorFor(out).paint("36", "Would add")
 		for _, s := range songs {
-			fmt.Fprintln(out, p.paint("36", "Would add"), clean(s.source))
+			fmt.Fprintln(out, label, clean(s.source))
 		}
 		return nil
 	}
-	copied := p.paint("36", "Copied")
 	inline := !o.verbose && terminal(out)
-	progress := func(i int) {
-		if inline {
-			fmt.Fprintf(out, "\r%s %d/%d", copied, i, len(songs))
-			return
-		}
-		fmt.Fprintf(out, "%s %d/%d", copied, i, len(songs))
-		if o.verbose && i > 0 {
-			fmt.Fprintf(out, " %s -> %s", clean(songs[i-1].source), trackPath(targets[i-1]))
-		}
-		fmt.Fprintln(out)
-	}
+	progress := copyProgress(out, songs, targets, o.verbose, inline)
 	progress(0)
 	backup, err := install(ctx, source, dir, original, updated, songs, targets, progress)
 	if inline {
@@ -127,4 +116,20 @@ func addSongs(ctx context.Context, o options, source, dir *os.Root, original []b
 		fmt.Fprintln(out, "Backup", clean(filepath.Join(dir.Name(), backup)))
 	}
 	return nil
+}
+
+func copyProgress(out io.Writer, songs []song, targets []itunesdb.Track, verbose, inline bool) func(int) {
+	label := colorFor(out).paint("36", "Copied")
+	if inline {
+		return func(i int) {
+			fmt.Fprintf(out, "\r%s %d/%d", label, i, len(songs))
+		}
+	}
+	return func(i int) {
+		fmt.Fprintf(out, "%s %d/%d", label, i, len(songs))
+		if verbose && i > 0 {
+			fmt.Fprintf(out, " %s -> %s", clean(songs[i-1].source), trackPath(targets[i-1]))
+		}
+		fmt.Fprintln(out)
+	}
 }
