@@ -1,0 +1,9 @@
+syncpod 0.1.0 testing, 2026-12-25
+Linux, iPod Video 5.5G (Late 2006), 128 GB, stock firmware
+
+The library grew from 1,452 to 1,455 tracks. All three songs and artists
+appeared on the iPod, and all three songs played.
+
+A second preview skipped all three duplicates. The MP3s and database
+backups matched their originals byte for byte. Existing metadata and
+master playlist entries stayed intact.
