@@ -23,6 +23,7 @@ done
 
 binaries=()
 archives=()
+host_binary=
 for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; do
     os=${target%/*}
     arch=${target#*/}
@@ -37,6 +38,8 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64; d
     if [[ $target == "$host" ]]; then
         [[ $("$stage/$binary" --version) == "syncpod $version" ]]
         "$stage/$binary" --help > /dev/null
+        host_binary=$binary
+        host_name=$bin
     fi
     install -m 755 "$stage/$binary" "$stage/files/$bin"
     binaries+=("$binary")
@@ -64,6 +67,9 @@ mkdir -p "$out/release/$version"
 for file in "${binaries[@]}"; do
     install -m 755 "$stage/$file" "$out/$file"
 done
+if [[ -n $host_binary ]]; then
+    install -m 755 "$stage/$host_binary" "$out/$host_name"
+fi
 install -m 644 "$stage/SHA256SUMS" "$out/SHA256SUMS"
 for file in "${archives[@]}" SHA256SUMS; do
     install -m 644 "$stage/release/$file" "$out/release/$version/$file"
