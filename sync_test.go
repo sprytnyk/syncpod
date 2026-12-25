@@ -230,6 +230,47 @@ func TestVerboseProgress(t *testing.T) {
 	}
 }
 
+func TestDistinctTracksWithMatchingMetadata(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	source, dir := testMusic(t), newDevice(t)
+	must(t, source.Remove("bad.mp3"))
+	must(t, source.Remove("Band - Two.MP3"))
+	name := "Artist - Пісня.mp3"
+	data, err := source.ReadFile(name)
+	must(t, err)
+	for i, album := range []string{"live", "studio"} {
+		must(t, source.Mkdir(album, 0700))
+		data[100] = byte(i + 1)
+		must(t, source.WriteFile(album+"/"+name, data, 0600))
+		var out bytes.Buffer
+		must(t, syncLibrary(t.Context(), options{}, source, dir, &out, &out))
+		want := []string{"Added 2, skipped 0", "Added 1, skipped 2"}[i]
+		if !strings.Contains(out.String(), want) {
+			t.Fatal(out.String())
+		}
+	}
+}
+
+func TestMissingDeviceTrack(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	source, dir := testMusic(t), newDevice(t)
+	must(t, source.Remove("bad.mp3"))
+	var out bytes.Buffer
+	must(t, syncLibrary(t.Context(), options{}, source, dir, &out, &out))
+	data, err := load(dir)
+	must(t, err)
+	db, err := itunesdb.Parse(data)
+	must(t, err)
+	path := trackPath(db.Tracks[len(db.Tracks)-1])
+	must(t, dir.Remove(path))
+	out.Reset()
+	err = syncLibrary(t.Context(), options{}, source, dir, &out, &out)
+	if !errors.Is(err, errTracksFailed) || !strings.Contains(out.String(), path) || !strings.Contains(out.String(), "Added 0, skipped 1, failed 1") {
+		t.Fatalf("err=%v out=%q", err, out.String())
+	}
+	must(t, verifyFile(dir, databasePath, data))
+}
+
 func TestScanSkipsDeviceAndSymlinks(t *testing.T) {
 	source := testMusic(t)
 	must(t, source.Mkdir("iPod", 0700))

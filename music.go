@@ -253,16 +253,60 @@ func matchKey(m itunesdb.Tags) duplicateKey {
 	}
 }
 
-type trackIndex map[duplicateKey][]int
+type candidate struct {
+	duration int
+	path     string
+	digest   [sha256.Size]byte
+	checked  bool
+}
 
-func (seen trackIndex) duplicate(s song) bool {
-	key := matchKey(s.Tags)
-	for _, duration := range seen[key] {
-		if delta := duration - s.Duration; delta >= -1500 && delta <= 1500 {
-			return true
+type trackIndex map[duplicateKey][]candidate
+
+func fileDigest(dir *os.Root, path string, size int) ([sha256.Size]byte, error) {
+	var digest [sha256.Size]byte
+	info, err := dir.Lstat(path)
+	if err != nil {
+		return digest, err
+	}
+	if !info.Mode().IsRegular() || info.Size() != int64(size) {
+		return digest, fmt.Errorf("unexpected file or size at %s", path)
+	}
+	f, err := dir.Open(path)
+	if err != nil {
+		return digest, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return digest, err
+	}
+	copy(digest[:], h.Sum(nil))
+	return digest, nil
+}
+
+func (seen trackIndex) duplicate(device *os.Root, key duplicateKey, s song) (bool, error) {
+	matches := seen[key]
+	for i := range matches {
+		m := &matches[i]
+		if delta := m.duration - s.Duration; delta < -1500 || delta > 1500 {
+			continue
+		}
+		if !m.checked {
+			if !fs.ValidPath(m.path) || !strings.HasPrefix(strings.ToLower(m.path), "ipod_control/music/") {
+				return false, fmt.Errorf("invalid iPod track path %q", m.path)
+			}
+			digest, err := fileDigest(device, m.path, s.Size)
+			if err != nil {
+				return false, fmt.Errorf("check iPod track: %w", err)
+			}
+			m.digest = digest
+			m.checked = true
+		}
+		if m.digest == s.digest {
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 type plan struct {
@@ -279,7 +323,7 @@ func scan(ctx context.Context, source, device *os.Root, existing []itunesdb.Trac
 	seen := make(trackIndex)
 	for _, t := range existing {
 		key := matchKey(t.Tags)
-		seen[key] = append(seen[key], t.Duration)
+		seen[key] = append(seen[key], candidate{duration: t.Duration, path: trackPath(t)})
 	}
 	err = fs.WalkDir(source.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
@@ -305,19 +349,23 @@ func scan(ctx context.Context, source, device *os.Root, existing []itunesdb.Trac
 			return nil
 		}
 		s, err := metadata(source, path)
+		var duplicate bool
+		key := matchKey(s.Tags)
+		if err == nil {
+			duplicate, err = seen.duplicate(device, key, s)
+		}
 		if err != nil {
 			result.failed++
 			report(path, err)
 			return nil
 		}
-		if seen.duplicate(s) {
+		if duplicate {
 			result.skipped++
 			report(path, nil)
 			return nil
 		}
 		result.songs = append(result.songs, s)
-		key := matchKey(s.Tags)
-		seen[key] = append(seen[key], s.Duration)
+		seen[key] = append(seen[key], candidate{duration: s.Duration, digest: s.digest, checked: true})
 		return nil
 	})
 	return result, err
