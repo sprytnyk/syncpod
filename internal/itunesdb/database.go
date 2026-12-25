@@ -33,6 +33,10 @@ type Database struct {
 	maxID    int
 }
 
+func (db *Database) SameLibrary(other *Database) bool {
+	return bytes.Equal(db.header[24:32], other.header[24:32]) && bytes.Equal(db.header[36:44], other.header[36:44])
+}
+
 func Parse(data []byte) (*Database, error) {
 	root, extra, err := take(data, "mhbd", 244)
 	if err != nil || len(extra) != 0 {
@@ -117,27 +121,41 @@ func (original *Database) Update(newTracks []Track) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if max(db.maxID, albums.last, artists.last)+len(newTracks) > math.MaxUint32 {
+	reserved, err := db.missingPlaylistIDs()
+	if err != nil {
+		return nil, err
+	}
+	if max(albums.last, artists.last)+len(newTracks) > math.MaxUint32 {
 		return nil, errors.New("no track IDs available")
 	}
 	added := slices.Clone(newTracks)
+	nextID := db.maxID + 1
 	for i := range added {
+		for reserved[nextID] {
+			nextID++
+		}
+		if nextID > math.MaxUint32 {
+			return nil, errors.New("no track IDs available")
+		}
 		t := &added[i]
-		t.id = db.maxID + i + 1
+		t.id = nextID
+		nextID++
 		album := albums.include(catalogKey{t.Album, t.Artist})
 		artist := artists.include(catalogKey{name: t.Artist})
 		db.sections[1].items = append(db.sections[1].items, t.encode(album, artist, db.header[36:44]))
 	}
 	tracks := slices.Concat(db.Tracks, added)
 	for _, kind := range []int{2, 3} {
-		if s := db.sections[kind]; s != nil {
-			p, err := db.master(s)
-			if err != nil {
-				return nil, err
-			}
-			if err = p.extend(s, tracks, added); err != nil {
-				return nil, err
-			}
+		s := db.sections[kind]
+		if s == nil {
+			continue
+		}
+		p, err := db.master(s)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.extend(s, tracks, added); err != nil {
+			return nil, err
 		}
 	}
 	out := slices.Clone(db.header)
@@ -168,21 +186,24 @@ func (original *Database) verify(out []byte, tracks []Track) error {
 	if !slices.Equal(check.Tracks, tracks) {
 		return errors.New("track verification failed")
 	}
-	for _, r := range check.sections[1].items[len(original.Tracks):] {
+	firstNew := len(original.Tracks)
+	for _, r := range check.sections[1].items[firstNew:] {
 		if r.num(24) != mp3Marker || r[29] != 1 || r[28] > 1 || r.num(208) != musicType {
 			return errors.New("new track is not marked as MP3 music")
 		}
 	}
 	for _, kind := range []int{2, 3} {
-		if s := check.sections[kind]; s != nil {
-			p, err := check.master(s)
-			if err != nil {
-				return err
-			}
-			for i, t := range tracks[len(original.Tracks):] {
-				if p.entries[len(original.Tracks)+i].num(24) != t.id {
-					return errors.New("master playlist verification failed")
-				}
+		s := check.sections[kind]
+		if s == nil {
+			continue
+		}
+		p, err := check.master(s)
+		if err != nil {
+			return err
+		}
+		for i := firstNew; i < len(tracks); i++ {
+			if p.entries[i].num(24) != tracks[i].id {
+				return errors.New("master playlist verification failed")
 			}
 		}
 	}

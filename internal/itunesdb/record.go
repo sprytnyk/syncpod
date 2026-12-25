@@ -39,7 +39,7 @@ func take(data record, name string, minimum int) (record, record, error) {
 
 func records(data record, name string, count, minimum int) ([]record, record, error) {
 	var out []record
-	for i := 0; i < count; i++ {
+	for range count {
 		r, rest, err := take(data, name, minimum)
 		if err != nil {
 			return nil, nil, err

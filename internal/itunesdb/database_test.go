@@ -132,6 +132,25 @@ func TestAppend(t *testing.T) {
 	}
 }
 
+func TestReservePlaylistIDs(t *testing.T) {
+	b := fixture(t, "playlist")
+	db := parse(t, b)
+	for kind, id := range map[int]int{2: 55, 3: 57} {
+		p, err := readPlaylist(db.sections[kind].items[1])
+		must(t, err)
+		p.entries[0].put(24, id)
+	}
+	db = parse(t, b)
+	added := []Track{{Path: ":first"}, {Path: ":second"}}
+	next, err := db.Update(added)
+	must(t, err)
+	assertPreserved(t, b, next, added)
+	updated := parse(t, next)
+	if updated.ids[55] || updated.ids[57] || updated.CheckPlaylistReferences() == nil {
+		t.Fatal("a new song filled a missing playlist reference")
+	}
+}
+
 func TestBrokenDatabase(t *testing.T) {
 	for _, test := range []struct {
 		name          string
