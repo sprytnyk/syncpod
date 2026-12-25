@@ -16,9 +16,11 @@
   <img src="https://img.shields.io/badge/AI-assisted-orange" alt="AI-assisted">
 </p>
 
-Syncpod scans a directory and its subdirectories for MP3s and keeps
-existing tracks and playlists intact. Tested on an iPod Video 5.5G
-running stock firmware.
+Syncpod scans a directory and its subdirectories for MP3s, skips duplicates
+and keeps existing tracks and playlists intact.
+
+[Download syncpod](https://github.com/sprytnyk/syncpod/releases/latest) for
+Linux, macOS or Windows.
 
 ```text
 Sync MP3s to an iPod.
@@ -28,26 +30,26 @@ Usage:
 
 Options:
   -n, --dry-run   Preview changes without writing
+      --verify    Read back copied and reused MP3s before updating iTunesDB
+                  Skipped duplicates are not rechecked
       --verbose   Show detailed output
   -h, --help      Show help
   -v, --version   Show version
 ```
 
-[Download syncpod](https://github.com/sprytnyk/syncpod/releases/latest) for Linux,
-macOS or Windows. Unpack the archive and mount the iPod.
+Mount your iPod and replace `/media/$USER/IPOD` with its mountpoint.
+Preview the changes, then sync.
 
 ```sh
-syncpod -n ~/Music /media/$USER/IPOD
-syncpod ~/Music /media/$USER/IPOD
+syncpod -n ~/Music "/media/$USER/IPOD"
+syncpod ~/Music "/media/$USER/IPOD"
 ```
 
-The first command previews changes. The second skips duplicates, backs up
-`iTunesDB` beside the original, copies new tracks and verifies the updated
-database. During the transfer, `Copied 3/12` means three of the twelve new
-tracks have been copied. Use `--verbose` to see the source and destination
-paths for each track. Eject the iPod before unplugging it. [Test results](TESTING.txt)
+Eject the iPod before unplugging it.
 
-Build with Go 1.25 or newer using `make build`. The standalone executable is
-`dist/syncpod`. Run `make check` to test it or `make release` to package
-all five builds under `dist/release/`. Run `make clean` to remove the entire
-`dist/` directory, including any saved release files.
+[iPod Video 5.5G sync tests and USB speeds](TESTING.txt)
+
+## Build
+
+With Go 1.25 or newer, run `make build` to create `dist/syncpod`.
+Run `make check` to test it.

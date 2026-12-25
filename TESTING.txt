@@ -1,9 +1,14 @@
-syncpod 0.1.0 testing, 2026-12-25
-Linux, iPod Video 5.5G (Late 2006), 128 GB, stock firmware
+USB sync test, 2026-12-26
+Linux, vfat, iPod Video 5.5G, 128 GB
+Temporary library with 12 synthetic tracks of 8 MiB each, 96 MiB total
 
-The library grew from 1,452 to 1,455 tracks. All three songs and artists
-appeared on the iPod, and all three songs played.
+Operation           Total time  Throughput
+------------------  ----------  ----------
+Sync                   14.05 s  6.83 MiB/s
+Sync with --verify     20.67 s  4.64 MiB/s
 
-A second preview skipped all three duplicates. The MP3s and database
-backups matched their originals byte for byte. Existing metadata and
-master playlist entries stayed intact.
+Both modes copied every track byte for byte and skipped them on repeat.
+
+After I changed one byte in a temporary copy, --verify stopped the sync.
+Syncpod removed syncpod.tmp without moving any tracks into Music.
+iTunesDB and its backup matched the original.
