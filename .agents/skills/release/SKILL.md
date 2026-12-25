@@ -112,9 +112,9 @@ sha256sum "syncpod_${version}_darwin_amd64.tar.gz" \
 ```
 
 Check each archive contains only README.md, TESTING.txt, LICENSE,
-docs/syncpod.png and syncpod (syncpod.exe on Windows). Copy only missing
-verified files. Record the run ID, tag
-object ID, commit and manifest hash locally. If the artifact expired,
+docs/syncpod.png, docs/syncpod-dark.png and syncpod (syncpod.exe on Windows).
+Copy only missing verified files. Record the run ID, tag object ID, commit
+and manifest hash locally. If the artifact expired,
 require a verified record tying recovered files to the successful run.
 
 In `dist/$tag/`, run `sha256sum --strict -c SHA256SUMS`. If the signature

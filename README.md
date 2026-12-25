@@ -1,8 +1,11 @@
 <p align="center">
-  <img src="docs/syncpod.png" height="96" alt="">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/syncpod-dark.png">
+    <img src="docs/syncpod.png" height="96" alt="syncpod">
+  </picture>
 </p>
 
-<h1 align="center">syncpod · Sync MP3s to an iPod</h1>
+<h1 align="center">Sync MP3s to an iPod</h1>
 
 <p align="center">
   <a href="https://github.com/sprytnyk/syncpod/releases/latest"><img src="https://img.shields.io/github/v/release/sprytnyk/syncpod?label=release" alt="Latest release"></a>

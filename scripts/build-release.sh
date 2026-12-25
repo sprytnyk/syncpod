@@ -16,7 +16,7 @@ host=$(go env GOHOSTOS)/$(go env GOHOSTARCH)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/files" "$stage/release"
-docs=(README.md TESTING.txt LICENSE docs/syncpod.png)
+docs=(README.md TESTING.txt LICENSE docs/syncpod.png docs/syncpod-dark.png)
 for doc in "${docs[@]}"; do
     install -D -m 644 "$doc" "$stage/files/$doc"
 done
