@@ -1,0 +1,60 @@
+name: Go
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check formatting and run static checks
+        run: |
+          gofmt -l . | tee "$RUNNER_TEMP/gofmt.txt"
+          test ! -s "$RUNNER_TEMP/gofmt.txt"
+          go vet ./...
+          shellcheck scripts/build-release.sh
+      - name: Test with the race detector
+        run: go test -race ./...
+      - name: Build all release targets
+        run: scripts/build-release.sh dist dev
+
+  coverage:
+    if: github.event_name == 'push' && github.repository == 'sprytnyk/syncpod'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Measure Linux test coverage
+        run: |
+          go test -covermode=atomic -coverprofile=coverage.txt ./...
+          go tool cover -func=coverage.txt | tail -1 >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
+        with:
+          use_oidc: true
+          files: coverage.txt
+          disable_search: true
+          disable_telem: true
+          plugins: noop
+          fail_ci_if_error: true

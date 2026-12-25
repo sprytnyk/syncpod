@@ -1,0 +1,25 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: detect-private-key
+
+  - repo: local
+    hooks:
+      - id: gofmt
+        name: Format Go files
+        entry: gofmt -w
+        language: system
+        types: [go]
+      - id: go-check
+        name: Check Go packages
+        entry: make check
+        language: system
+        files: '(^go\.mod$|\.go$|\.itdb$|^Makefile$)'
+        pass_filenames: false

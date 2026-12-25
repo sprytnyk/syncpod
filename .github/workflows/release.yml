@@ -1,0 +1,43 @@
+name: Release builds
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test and check packages
+        run: make check
+      - name: Build and verify archives
+        id: build
+        run: |
+          version=dev
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            version=$GITHUB_REF_NAME
+            [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          fi
+          scripts/build-release.sh dist "$version"
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: syncpod_${{ steps.build.outputs.version }}
+          path: |
+            dist/release/${{ steps.build.outputs.version }}/*.tar.gz
+            dist/release/${{ steps.build.outputs.version }}/*.zip
+            dist/release/${{ steps.build.outputs.version }}/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
