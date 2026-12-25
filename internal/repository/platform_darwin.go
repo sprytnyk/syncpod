@@ -1,10 +1,25 @@
-package main
+package repository
 
 import (
 	"os"
 	"path/filepath"
 	"syscall"
 )
+
+func verificationBuffer() []byte { return make([]byte, 128<<10) }
+
+func openForVerify(dir *os.Root, name string) (*os.File, error) {
+	f, err := dir.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	_, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_NOCACHE, 1)
+	if errno != 0 {
+		f.Close()
+		return nil, os.NewSyscallError("fcntl", errno)
+	}
+	return f, nil
+}
 
 func mounted(path string) (bool, error) {
 	var here, parent syscall.Stat_t

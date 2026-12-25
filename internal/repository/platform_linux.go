@@ -1,10 +1,26 @@
-package main
+package repository
 
 import (
 	"os"
 	"path/filepath"
 	"syscall"
 )
+
+func verificationBuffer() []byte { return make([]byte, 128<<10) }
+
+func openForVerify(dir *os.Root, name string) (*os.File, error) {
+	f, err := dir.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	const posixFadvDontneed = 4
+	_, _, errno := syscall.Syscall6(syscall.SYS_FADVISE64, f.Fd(), 0, 0, posixFadvDontneed, 0, 0)
+	if errno != 0 {
+		f.Close()
+		return nil, os.NewSyscallError("fadvise", errno)
+	}
+	return f, nil
+}
 
 func mounted(path string) (bool, error) {
 	var here, parent syscall.Stat_t

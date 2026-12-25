@@ -1,4 +1,4 @@
-package main
+package repository
 
 import (
 	"bufio"
@@ -18,13 +18,8 @@ import (
 	"unicode/utf8"
 
 	"syncpod/internal/itunesdb"
+	"syncpod/internal/service"
 )
-
-type song struct {
-	source string
-	digest [32]byte
-	itunesdb.Tags
-}
 
 func textTag(b []byte) string {
 	if len(b) < 2 {
@@ -127,7 +122,34 @@ func readID3(m *itunesdb.Tags, b []byte, version, flags byte) {
 	}
 }
 
-func readAudio(m *itunesdb.Tags, reader *bufio.Reader) error {
+func readTags(tags *itunesdb.Tags, reader *bufio.Reader) error {
+	header, err := reader.Peek(10)
+	if err != nil {
+		return errors.New("missing MP3 header")
+	}
+	if string(header[:3]) != "ID3" {
+		return nil
+	}
+	size := syncsafe(header[6:10])
+	if size > tags.Size-10 {
+		return errors.New("truncated ID3")
+	}
+	version, flags := header[3], header[5]
+	reader.Discard(10)
+	if version != 3 && version != 4 {
+		_, err := reader.Discard(size)
+		return err
+	}
+	tag := make([]byte, size)
+	if _, err := io.ReadFull(reader, tag); err != nil {
+		return err
+	}
+	readID3(tags, tag, version, flags)
+	return nil
+}
+
+func readAudio(s *service.Song, reader *bufio.Reader) error {
+	audio := sha256.New()
 	frames, total, samples, lastBitrate := 0, 0, 0, 0
 	for {
 		data, err := reader.Peek(4)
@@ -156,16 +178,19 @@ func readAudio(m *itunesdb.Tags, reader *bufio.Reader) error {
 			}
 			perFrame = 576
 		}
-		if kbps == 0 || rate == 0 || (frames > 0 && rate != m.Rate) {
+		if kbps == 0 || rate == 0 || (frames > 0 && rate != s.Rate) {
 			break
 		}
 		size := perFrame*125*kbps/rate + int((data[2]>>1)&1)
-		if _, err := reader.Discard(size); err != nil {
+		frame, err := reader.Peek(size)
+		if err != nil {
 			return fmt.Errorf("truncated MP3 frame: %w", err)
 		}
-		m.Rate = rate
+		audio.Write(frame)
+		reader.Discard(size)
+		s.Rate = rate
 		if frames > 0 && kbps != lastBitrate {
-			m.VBR = true
+			s.VBR = true
 		}
 		lastBitrate = kbps
 		samples += perFrame
@@ -175,13 +200,14 @@ func readAudio(m *itunesdb.Tags, reader *bufio.Reader) error {
 	if frames < 2 {
 		return errors.New("invalid or unsupported MP3")
 	}
-	m.Duration = (samples*1000 + m.Rate/2) / m.Rate
-	m.Bitrate = (total + frames/2) / frames
+	s.Duration = (samples*1000 + s.Rate/2) / s.Rate
+	s.Bitrate = (total + frames/2) / frames
+	copy(s.Audio[:], audio.Sum(nil))
 	return nil
 }
 
-func metadata(dir *os.Root, name string) (song, error) {
-	s := song{source: name}
+func metadata(dir *os.Root, name string) (service.Song, error) {
+	s := service.Song{Source: name}
 	f, err := dir.Open(name)
 	if err != nil {
 		return s, err
@@ -206,126 +232,28 @@ func metadata(dir *os.Root, name string) (song, error) {
 		artist = "Unknown Artist"
 	}
 	s.Artist, s.Title, s.Album = artist, title, "Unknown Album"
-	data, err := reader.Peek(10)
-	if err != nil {
-		return s, errors.New("missing MP3 header")
-	}
-	if string(data[:3]) == "ID3" {
-		size := syncsafe(data[6:10])
-		if size > s.Size-10 {
-			return s, errors.New("truncated ID3")
-		}
-		version, flags := data[3], data[5]
-		reader.Discard(10)
-		if version == 3 || version == 4 {
-			tag := make([]byte, size)
-			if _, err = io.ReadFull(reader, tag); err != nil {
-				return s, err
-			}
-			readID3(&s.Tags, tag, version, flags)
-		} else if _, err = reader.Discard(size); err != nil {
-			return s, err
-		}
+	if err := readTags(&s.Tags, reader); err != nil {
+		return s, err
 	}
 	if !utf8.ValidString(s.Title + s.Artist) {
 		return s, errors.New("invalid text encoding")
 	}
-	if err = readAudio(&s.Tags, reader); err != nil {
+	if err := readAudio(&s, reader); err != nil {
 		return s, err
 	}
-	if _, err = io.Copy(io.Discard, reader); err != nil {
+	if _, err := io.Copy(io.Discard, reader); err != nil {
 		return s, err
 	}
-	copy(s.digest[:], hash.Sum(nil))
+	copy(s.Digest[:], hash.Sum(nil))
 	return s, nil
 }
 
-type duplicateKey struct {
-	artist, title string
-	size          int
-}
-
-func matchKey(m itunesdb.Tags) duplicateKey {
-	return duplicateKey{
-		artist: strings.ToUpper(strings.TrimSpace(m.Artist)),
-		title:  strings.ToUpper(strings.TrimSpace(m.Title)),
-		size:   m.Size,
-	}
-}
-
-type candidate struct {
-	duration int
-	path     string
-	digest   [sha256.Size]byte
-	checked  bool
-}
-
-type trackIndex map[duplicateKey][]candidate
-
-func fileDigest(dir *os.Root, path string, size int) ([sha256.Size]byte, error) {
-	var digest [sha256.Size]byte
-	info, err := dir.Lstat(path)
+func (l *library) WalkSource(ctx context.Context, visit func(service.Song, error)) error {
+	mount, err := l.dir.Stat(".")
 	if err != nil {
-		return digest, err
+		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() != int64(size) {
-		return digest, fmt.Errorf("unexpected file or size at %s", path)
-	}
-	f, err := dir.Open(path)
-	if err != nil {
-		return digest, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return digest, err
-	}
-	copy(digest[:], h.Sum(nil))
-	return digest, nil
-}
-
-func (seen trackIndex) duplicate(device *os.Root, key duplicateKey, s song) (bool, error) {
-	matches := seen[key]
-	for i := range matches {
-		m := &matches[i]
-		if delta := m.duration - s.Duration; delta < -1500 || delta > 1500 {
-			continue
-		}
-		if !m.checked {
-			if !fs.ValidPath(m.path) || !strings.HasPrefix(strings.ToLower(m.path), "ipod_control/music/") {
-				return false, fmt.Errorf("invalid iPod track path %q", m.path)
-			}
-			digest, err := fileDigest(device, m.path, s.Size)
-			if err != nil {
-				return false, fmt.Errorf("check iPod track: %w", err)
-			}
-			m.digest = digest
-			m.checked = true
-		}
-		if m.digest == s.digest {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-type plan struct {
-	songs           []song
-	skipped, failed int
-}
-
-func scan(ctx context.Context, source, device *os.Root, existing []itunesdb.Track, report func(string, error)) (plan, error) {
-	var result plan
-	mount, err := device.Stat(".")
-	if err != nil {
-		return result, err
-	}
-	seen := make(trackIndex)
-	for _, t := range existing {
-		key := matchKey(t.Tags)
-		seen[key] = append(seen[key], candidate{duration: t.Duration, path: trackPath(t)})
-	}
-	err = fs.WalkDir(source.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+	return fs.WalkDir(l.source.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -348,25 +276,52 @@ func scan(ctx context.Context, source, device *os.Root, existing []itunesdb.Trac
 		if !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".mp3") {
 			return nil
 		}
-		s, err := metadata(source, path)
-		var duplicate bool
-		key := matchKey(s.Tags)
-		if err == nil {
-			duplicate, err = seen.duplicate(device, key, s)
-		}
-		if err != nil {
-			result.failed++
-			report(path, err)
-			return nil
-		}
-		if duplicate {
-			result.skipped++
-			report(path, nil)
-			return nil
-		}
-		result.songs = append(result.songs, s)
-		seen[key] = append(seen[key], candidate{duration: s.Duration, digest: s.digest, checked: true})
+		s, err := metadata(l.source, path)
+		visit(s, err)
 		return nil
 	})
-	return result, err
+}
+
+func validTrackPath(path string) bool {
+	return fs.ValidPath(path) && !strings.Contains(path, "\\") && strings.HasPrefix(strings.ToLower(path), "ipod_control/music/")
+}
+
+func (l *library) ReadTrack(track itunesdb.Track) (*service.Song, error) {
+	path := trackPath(track)
+	if !validTrackPath(path) {
+		return nil, fmt.Errorf("invalid iPod track path %q", path)
+	}
+	info, err := statRegularFile(l.dir, path, track.Size)
+	if err != nil {
+		l.cache.markMissing(path, track.Size)
+		return nil, err
+	}
+	if cached := l.cache.lookup(path, info); cached != nil {
+		return cached, nil
+	}
+	file, err := metadata(l.dir, path)
+	if err != nil {
+		l.cache.forget(path)
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	l.cache.remember(path, info, &file)
+	return &file, nil
+}
+
+func fileDigest(dir *os.Root, path string, size int) ([sha256.Size]byte, error) {
+	var digest [sha256.Size]byte
+	if _, err := statRegularFile(dir, path, size); err != nil {
+		return digest, err
+	}
+	f, err := dir.Open(path)
+	if err != nil {
+		return digest, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return digest, err
+	}
+	copy(digest[:], h.Sum(nil))
+	return digest, nil
 }

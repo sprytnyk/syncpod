@@ -1,4 +1,4 @@
-package main
+package repository
 
 import (
 	"errors"
@@ -7,6 +7,19 @@ import (
 	"syscall"
 	"unsafe"
 )
+
+func verificationBuffer() []byte {
+	const alignment = 4096
+	const size = 128 << 10
+	buf := make([]byte, size+alignment)
+	offset := -uintptr(unsafe.Pointer(&buf[0])) & (alignment - 1)
+	return buf[offset : offset+size]
+}
+
+func openForVerify(dir *os.Root, name string) (*os.File, error) {
+	const fileFlagNoBuffering = 0x20000000
+	return dir.OpenFile(name, os.O_RDONLY|fileFlagNoBuffering, 0)
+}
 
 func mounted(path string) (bool, error) {
 	return filepath.VolumeName(path)+"\\" == path, nil

@@ -1,4 +1,4 @@
-package main
+package controller
 
 import (
 	"fmt"
@@ -43,6 +43,8 @@ func help(out io.Writer) {
 	fmt.Fprintln(out, usage(p))
 	fmt.Fprintln(out, "\n"+p.paint("1;34", "Options:"))
 	fmt.Fprintln(out, "  "+p.paint("1;36", "-n, --dry-run")+"   Preview changes without writing")
+	fmt.Fprintln(out, "      "+p.paint("1;36", "--verify")+"    Read back copied and reused MP3s before updating iTunesDB")
+	fmt.Fprintln(out, "                  Skipped duplicates are not rechecked")
 	fmt.Fprintln(out, "      "+p.paint("1;36", "--verbose")+"   Show detailed output")
 	fmt.Fprintln(out, "  "+p.paint("1;36", "-h, --help")+"      Show help")
 	fmt.Fprintln(out, "  "+p.paint("1;36", "-v, --version")+"   Show version")

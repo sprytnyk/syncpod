@@ -13,7 +13,7 @@ check: test
 	CGO_ENABLED=0 go vet ./...
 
 format:
-	gofmt -w ./*.go internal/itunesdb/*.go
+	gofmt -w ./*.go internal
 
 release: check
 	scripts/build-release.sh dist
