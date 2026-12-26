@@ -8,12 +8,15 @@
 <h1 align="center">Sync MP3s to an iPod</h1>
 
 <p align="center">
-  <a href="https://github.com/sprytnyk/syncpod/releases/latest"><img src="https://img.shields.io/github/v/release/sprytnyk/syncpod?label=release&amp;color=blue" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="https://github.com/sprytnyk/syncpod/releases/latest"><img src="https://img.shields.io/github/v/release/sprytnyk/syncpod?label=release&amp;color=007ec6" alt="Latest release"></a>
+  <a href="https://github.com/sprytnyk/syncpod/releases/latest"><img src="https://img.shields.io/badge/platforms-Linux_%7C_macOS_%7C_Windows-6a737d" alt="Platforms: Linux, macOS, Windows"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-6a737d" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/AI-assisted-8250df" alt="AI-assisted">
   <img src="https://img.shields.io/badge/made_in-Ukraine-ffd700.svg?labelColor=0057b7" alt="Made in Ukraine">
-  <a href="https://github.com/sprytnyk/syncpod/actions/workflows/go.yml"><img src="https://github.com/sprytnyk/syncpod/actions/workflows/go.yml/badge.svg?branch=main" alt="Go"></a>
+  <br>
+  <a href="https://github.com/sprytnyk/syncpod/actions/workflows/go.yml"><img src="https://img.shields.io/github/actions/workflow/status/sprytnyk/syncpod/go.yml?branch=main&amp;label=CI" alt="CI status"></a>
+  <a href="https://github.com/sprytnyk/syncpod/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/sprytnyk/syncpod/release.yml?event=push&amp;label=release%20builds" alt="Release build status"></a>
   <a href="https://codecov.io/gh/sprytnyk/syncpod"><img src="https://codecov.io/gh/sprytnyk/syncpod/branch/main/graph/badge.svg" alt="Linux test coverage"></a>
-  <img src="https://img.shields.io/badge/AI-assisted-orange" alt="AI-assisted">
 </p>
 
 Syncpod is a small Go program that syncs MP3s to an iPod. It reads and
