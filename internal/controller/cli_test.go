@@ -93,8 +93,8 @@ func TestSyncExitCodes(t *testing.T) {
 	} {
 		syncer := &testSyncer{err: tc.err}
 		var out, stderr bytes.Buffer
-		code := New(syncer, "test").Run(t.Context(), []string{"--verify", "-n", "music", "iPod"}, &out, &stderr)
-		want := service.Request{Source: "music", Mount: "iPod", DryRun: true, Verify: true}
+		code := New(syncer, "test").Run(t.Context(), []string{"--verify", "-n", "--", "-music", "iPod"}, &out, &stderr)
+		want := service.Request{Source: "-music", Mount: "iPod", DryRun: true, Verify: true}
 		if syncer.request != want || code != tc.code || stderr.String() != tc.message {
 			t.Errorf("%v: request %+v, exit %d, stderr %q", tc.err, syncer.request, code, stderr.String())
 		}

@@ -418,12 +418,50 @@ func TestRetryPreservesExistingFiles(t *testing.T) {
 
 func TestDeviceChecks(t *testing.T) {
 	dir := newDevice(t)
-	if _, err := openDevice(dir.Name()); err == nil {
-		t.Fatal("unmounted directory accepted")
+	source := testMusic(t)
+	for _, mount := range []string{"", dir.Name(), dir.Name() + "/missing"} {
+		if _, err := Open(source.Name(), mount); err == nil {
+			t.Fatalf("accepted invalid mountpoint %q", mount)
+		}
+	}
+	if _, err := openTestLibrary(source.Name()+"/missing", dir.Name()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected missing source, got %v", err)
+	}
+	must(t, dir.Remove(databasePath))
+	if _, err := openTestLibrary(source.Name(), dir.Name()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected missing database, got %v", err)
+	}
+	must(t, dir.WriteFile(databasePath, []byte("invalid"), 0600))
+	if _, err := openTestLibrary(source.Name(), dir.Name()); err == nil {
+		t.Fatal("invalid database accepted")
 	}
 	must(t, dir.WriteFile(itunesDir+"/iTunesCDB", nil, 0600))
 	if _, err := load(dir); err == nil {
 		t.Fatal("compressed database accepted")
+	}
+}
+
+func TestSyncRejectsInvalidDirectories(t *testing.T) {
+	source, dir := testMusic(t), newDevice(t)
+	original, err := load(dir)
+	must(t, err)
+	must(t, dir.Rename(musicDir+"/F00", musicDir+"/Other"))
+	must(t, dir.WriteFile(musicDir+"/F01", nil, 0600))
+	for _, tc := range []struct {
+		source *os.Root
+		want   string
+	}{
+		{dir, "the source is the iPod mountpoint"},
+		{source, "no iPod music directories found"},
+	} {
+		var stderr bytes.Buffer
+		if code := runSync(t, tc.source, dir, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), tc.want) {
+			t.Fatalf("exit %d, expected %q, got %q", code, tc.want, stderr.String())
+		}
+		must(t, verifyFile(dir, databasePath, original))
+		if _, err := dir.Stat(backupName(original)); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("unexpected backup: %v", err)
+		}
 	}
 }
 

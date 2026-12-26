@@ -151,6 +151,90 @@ func TestReservePlaylistIDs(t *testing.T) {
 	}
 }
 
+func TestUpdateWithoutOptionalSections(t *testing.T) {
+	data := fixture(t, "playlist")
+	db := parse(t, data)
+	for _, kind := range []int{3, 4, 8} {
+		db.sections[kind].raw.put(12, kind+100)
+	}
+	db = parse(t, data)
+	added := []Track{{Path: ":iPod_Control:Music:F00:NEW.MP3", Tags: Tags{Artist: "New", Album: "Album"}}}
+	next, err := db.Update(added)
+	must(t, err)
+	assertPreserved(t, data, next, added)
+	updated := parse(t, next)
+	must(t, updated.CheckPlaylistReferences())
+	if !db.SameLibrary(updated) {
+		t.Fatal("update changed the library identity")
+	}
+	for _, offset := range []int{24, 36} {
+		other := slices.Clone(next)
+		other[offset] ^= 1
+		if db.SameLibrary(parse(t, other)) {
+			t.Fatalf("ignored changed library ID at %d", offset)
+		}
+	}
+}
+
+func TestUpdateRejectsDamagedRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(*Database)
+	}{
+		{"album property count", func(db *Database) { db.sections[4].items[0].put(12, 0) }},
+		{"artist name encoding", func(db *Database) { db.sections[8].items[0].body().put(24, 99) }},
+		{"playlist properties", func(db *Database) { db.sections[2].items[1].put(12, 999) }},
+		{"playlist entries", func(db *Database) { db.sections[3].items[1].put(16, 999) }},
+		{"exhausted catalog IDs", func(db *Database) { db.sections[4].items[0].put(16, 0xffffffff) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := fixture(t, "playlist")
+			tc.damage(parse(t, data))
+			db := parse(t, data)
+			before := slices.Clone(data)
+			if _, err := db.Update([]Track{{Path: ":new.mp3"}}); err == nil {
+				t.Fatal("accepted damaged database")
+			}
+			if !bytes.Equal(data, before) {
+				t.Fatal("failed update modified the input")
+			}
+		})
+	}
+}
+
+func TestMasterPlaylistIndexes(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		kind int
+	}{
+		{"sort index", 52},
+		{"letter index", 53},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := fixture(t, "playlist")
+			db := parse(t, data)
+			p, err := db.master(db.sections[2])
+			must(t, err)
+			for _, prop := range p.props {
+				if prop.kind() != tc.kind {
+					continue
+				}
+				prop.put(28, prop.num(28)+1)
+				if _, err := Parse(data); err == nil {
+					t.Fatal("accepted invalid index length")
+				}
+				prop.put(28, prop.num(28)-1)
+				prop.put(24, 999)
+				if _, err := parse(t, data).Update([]Track{{Path: ":new.mp3"}}); err == nil {
+					t.Fatal("rewrote an unsupported index")
+				}
+				return
+			}
+			t.Fatal("missing index in fixture")
+		})
+	}
+}
+
 func TestBrokenDatabase(t *testing.T) {
 	for _, test := range []struct {
 		name          string

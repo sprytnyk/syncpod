@@ -2,6 +2,8 @@ package repository
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +16,46 @@ import (
 	"syncpod/internal/itunesdb"
 	"syncpod/internal/service"
 )
+
+func TestInterruptedVerification(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stopAt int
+		want   error
+	}{
+		{"cancel during verification", 0, context.Canceled},
+		{"cannot report start", 0, io.ErrClosedPipe},
+		{"cannot report completion", 2, io.ErrClosedPipe},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, dir := testMusic(t), newDevice(t)
+			p := testInstallation(t, source, dir)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			_, err := p.install(ctx, true, func(action service.Action, done int) error {
+				if action != service.Verified || done != tc.stopAt {
+					return nil
+				}
+				if tc.want == context.Canceled {
+					cancel()
+					return nil
+				}
+				return io.ErrClosedPipe
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("expected %v, got %v", tc.want, err)
+			}
+			assertNoStaging(t, dir)
+			must(t, verifyFile(dir, databasePath, p.original))
+			must(t, verifyFile(dir, backupName(p.original), p.original))
+			for _, target := range p.targets {
+				if _, err := dir.Stat(trackPath(target)); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("unexpected published track %s: %v", target.Path, err)
+				}
+			}
+		})
+	}
+}
 
 func TestVerifyBeforeCommit(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
