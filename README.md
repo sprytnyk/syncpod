@@ -8,7 +8,7 @@
 <h1 align="center">Sync MP3s to an iPod</h1>
 
 <p align="center">
-  <a href="https://github.com/sprytnyk/syncpod/releases/latest"><img src="https://img.shields.io/github/v/release/sprytnyk/syncpod?label=release" alt="Latest release"></a>
+  <a href="https://github.com/sprytnyk/syncpod/releases/latest"><img src="https://img.shields.io/github/v/release/sprytnyk/syncpod?label=release&amp;color=blue" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/made_in-Ukraine-ffd700.svg?labelColor=0057b7" alt="Made in Ukraine">
   <a href="https://github.com/sprytnyk/syncpod/actions/workflows/go.yml"><img src="https://github.com/sprytnyk/syncpod/actions/workflows/go.yml/badge.svg?branch=main" alt="Go"></a>
