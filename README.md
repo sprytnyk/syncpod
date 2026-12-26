@@ -16,7 +16,10 @@
   <img src="https://img.shields.io/badge/AI-assisted-orange" alt="AI-assisted">
 </p>
 
-Syncpod scans a directory and its subdirectories for MP3s, skips duplicates
+Syncpod is a small Go program that syncs MP3s to an iPod. It reads and
+writes `iTunesDB` directly, without libgpod.
+
+It scans a directory and its subdirectories for MP3s, skips duplicates
 and keeps existing tracks and playlists intact.
 
 [Download syncpod](https://github.com/sprytnyk/syncpod/releases/latest) for
