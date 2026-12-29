@@ -5,12 +5,12 @@ I haven't tested it on a Shuffle 3G.
 
 ## Turn track announcements on or off
 
-Replace `IPOD` with your Shuffle's mountpoint, such as `"/media/$USER/IPOD"`.
-Choose one command. Add `-n` after `settings` to preview the change.
+If several iPods are mounted, add your Shuffle's name or mountpoint from
+`syncpod list` to each command. Add `-n` after `settings` to preview the change.
 
 ```sh
-syncpod settings voiceover=on IPOD
-syncpod settings voiceover=off IPOD
+syncpod settings voiceover=on
+syncpod settings voiceover=off
 ```
 
 If [Piper](https://pypi.org/project/piper-tts/) or its voice is missing,
@@ -77,8 +77,8 @@ Turn VoiceOver on. Review the files with the first command. To proceed,
 run the second and type the name shown.
 
 ```sh
-syncpod voiceover --rebuild -n --verbose IPOD
-syncpod voiceover --rebuild IPOD
+syncpod voiceover --rebuild -n --verbose
+syncpod voiceover --rebuild
 ```
 
 Syncpod records new track and playlist announcements and replaces recognized

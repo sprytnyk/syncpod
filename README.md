@@ -31,19 +31,19 @@ Linux, macOS or Windows.
 Syncpod scans your music directory and its subdirectories, skips duplicates
 and keeps existing tracks and playlists.
 
-Mount your iPod. Replace `IPOD` with its mountpoint, such as
-`"/media/$USER/IPOD"`. Preview with `-n`, then sync.
+Mount your iPod. If several are mounted, end each command with the exact
+name or mountpoint from `syncpod list`. Preview with `-n`, then sync.
 
 ```sh
-syncpod -n ~/Music IPOD
-syncpod ~/Music IPOD
+syncpod -n ~/Music
+syncpod ~/Music
 ```
 
 Use `--verbose` to see file paths. With `--verify`, syncpod reads back only
 the MP3s it copied or reused before updating the library.
 
-Close files on the iPod and run `syncpod eject IPOD` from outside the
-mountpoint. Wait for `iPod ejected.` before unplugging it.
+Close files on the iPod and run `syncpod eject` from outside its mountpoint.
+Wait for `iPod ejected.` before unplugging it.
 
 ## Compatibility
 
@@ -63,13 +63,13 @@ journaled HFS+. Linux mounted it read-only. I could sync after
 
 ## Settings
 
-Close iTunes. Run `syncpod settings IPOD` to see current values or
+Close iTunes. Run `syncpod settings` to see current values or
 `syncpod settings -h` for all options. Remove `-n` to apply a change.
 
 ```sh
-syncpod settings -n name="My iPod" IPOD
-syncpod settings -n music-sync=manual disk-use=on IPOD
-syncpod settings -n voiceover=on IPOD
+syncpod settings -n name="My iPod"
+syncpod settings -n music-sync=manual disk-use=on
+syncpod settings -n voiceover=on
 ```
 
 - Renaming also sets the FAT volume label. Only the label has an 11-character limit.
@@ -78,12 +78,12 @@ syncpod settings -n voiceover=on IPOD
   playlist names.
 
 On Linux, renaming and ejecting require `findmnt`, `busctl` and UDisks2.
-Changing the label unmounts the iPod. Reconnect it and check the mountpoint.
+Changing the label unmounts the iPod. Reconnect it and run `syncpod list`.
 
 ## Clear music
 
-**Back up your music first.** Run `syncpod clear -n --verbose IPOD` to review
-the files. To proceed, run `syncpod clear IPOD` and type the name shown.
+**Back up your music first.** Run `syncpod clear -n --verbose` to review
+the files. To proceed, run `syncpod clear` and type the name shown.
 
 Syncpod permanently deletes the listed MP3s, regular playlists, play counts,
 indexed album covers and VoiceOver announcements for tracks and playlists.
@@ -97,7 +97,7 @@ Syncpod backs up the database and iTunes preferences in
 - If a sync stops, preview recovery with `-n`, then sync again. Syncpod
   restores a damaged database only if it can verify exactly one matching
   backup and find all its tracks.
-- If `clear` stops, rerun `syncpod clear IPOD` before syncing or renaming.
+- If `clear` stops, rerun `syncpod clear` before syncing or renaming.
 
 ## Build
 
