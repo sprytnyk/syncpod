@@ -150,6 +150,7 @@ func readTags(tags *music.Tags, reader *bufio.Reader) error {
 
 func readAudio(s *service.Song, reader *bufio.Reader) error {
 	audio := sha256.New()
+	var tag lameTag
 	frames, total, samples, lastBitrate := 0, 0, 0, 0
 	for {
 		data, err := reader.Peek(4)
@@ -189,12 +190,14 @@ func readAudio(s *service.Song, reader *bufio.Reader) error {
 		if err != nil {
 			return fmt.Errorf("read MP3 frame: %w", err)
 		}
+		if frames == 0 {
+			tag = readLAME(frame, perFrame)
+		} else if kbps != lastBitrate {
+			s.VBR = true
+		}
 		audio.Write(frame)
 		reader.Discard(size)
 		s.Rate = rate
-		if frames > 0 && kbps != lastBitrate {
-			s.VBR = true
-		}
 		lastBitrate = kbps
 		samples += perFrame
 		frames++
@@ -203,6 +206,7 @@ func readAudio(s *service.Song, reader *bufio.Reader) error {
 	if frames < 2 {
 		return errors.New("invalid or unsupported MP3")
 	}
+	s.Gapless = tag.gapless(frames, samples)
 	s.Duration = (samples*1000 + s.Rate/2) / s.Rate
 	s.Bitrate = (total + frames/2) / frames
 	copy(s.Audio[:], audio.Sum(nil))

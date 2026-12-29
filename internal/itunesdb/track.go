@@ -27,6 +27,7 @@ func readTrack(r record) (Track, error) {
 	t.VBR = le.Uint16(r[28:]) == 0x101
 	t.Size, t.Duration, t.Number, t.Year = r.num(36), r.num(40), r.num(44), r.num(52)
 	t.Bitrate, t.Rate, t.Disc = r.num(56), r.num(60)>>16, r.num(92)
+	t.Gapless = music.Gapless{Delay: r.num(184), Samples: le.Uint64(r[188:]), Padding: r.num(200)}
 	props, rest, err := records(r.body(), "mhod", r.num(12), 16)
 	if err != nil || len(rest) > 0 {
 		return t, errors.New("bad track metadata")
@@ -72,6 +73,12 @@ func (t *Track) encode(album, artist int, db *Database) record {
 	r.put(136, int(math.Float32bits(float32(t.Rate))))
 	r.put(144, 12)
 	r.put(176, 65536)
+	if g := t.Gapless; g.Samples != 0 {
+		r.put(184, g.Delay)
+		le.PutUint64(r[188:], g.Samples)
+		r.put(200, g.Padding)
+		r.put(204, 1)
+	}
 	r.put(208, musicType)
 	r.put(288, album)
 	if db.extended {

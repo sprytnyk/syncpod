@@ -26,6 +26,33 @@ func emptyShuffle(t *testing.T) *Shuffle {
 	return db
 }
 
+func TestGaplessRecords(t *testing.T) {
+	for _, samples := range []uint64{5935104, 1<<32 + 123} {
+		timing := music.Gapless{Delay: 576, Padding: 1728, Samples: samples}
+		tracks := []Track{
+			{Path: ":Music:A.mp3", Tags: music.Tags{Gapless: timing}},
+			{Path: ":Music:B.mp3"},
+		}
+		raw, sd, err := emptyShuffle(t).Update(tracks)
+		must(t, err)
+		db, err := ParseShuffle(raw, sd)
+		must(t, err)
+		playback := record(sd)
+		for i, flag := range []int{1, 0} {
+			want := tracks[i].Gapless
+			r := db.sections[1].items[i]
+			if db.Tracks[i].Gapless != want || r.num(184) != want.Delay || le.Uint64(r[188:]) != want.Samples ||
+				r.num(200) != want.Padding || r.num(204) != flag {
+				t.Fatalf("incorrect iTunesDB timing for track %d", i)
+			}
+			p := playback[playback.num(trackTable+4*i):]
+			if p.num(288) != want.Delay || p.num(292) != want.Padding || le.Uint64(p[296:]) != want.Samples {
+				t.Fatalf("incorrect iTunesSD timing for track %d", i)
+			}
+		}
+	}
+}
+
 func TestShufflePlayback(t *testing.T) {
 	empty := emptyShuffle(t)
 	_, cleared, err := empty.Clear()

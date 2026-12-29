@@ -3,9 +3,62 @@ package repository
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"strings"
 	"testing"
+
+	"syncpod/internal/music"
 )
+
+func TestGaplessMP3(t *testing.T) {
+	dir := testMusic(t)
+	info := testMP3Frames(5154)
+	copy(info[36:], "Info")
+	info[43] = 15
+	binary.BigEndian.PutUint32(info[44:], 5153)
+	copy(info[156:], "LAME3.99r")
+	copy(info[177:], []byte{0x24, 0x02, 0x40})
+
+	mono := make([]byte, 208)
+	copy(mono, []byte{0xff, 0xf3, 0x80, 0xc0})
+	low := bytes.Repeat(mono, 5)
+	copy(low[13:], "Xing")
+	low[20], low[24] = 1, 4
+	copy(low[25:], "LAME3.100")
+	copy(low[46:], []byte{0x12, 0x34, 0x56})
+	invalid := bytes.Clone(low)
+	copy(invalid[46:], []byte{0xff, 0xff, 0xff})
+	unknown := bytes.Clone(low)
+	copy(unknown[25:], "other")
+	short := make([]byte, 104)
+	copy(short, []byte{0xff, 0xfb, 0x10, 0})
+	copy(short[36:], "Info")
+	short[43], short[47] = 15, 1
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want music.Gapless
+	}{
+		{"Info", info, music.Gapless{Delay: 576, Padding: 1728, Samples: 5935104}},
+		{"Xing mono MPEG-2", low, music.Gapless{Delay: 291, Padding: 1686, Samples: 903}},
+		{"missing tag", testMP3Frames(4), music.Gapless{}},
+		{"unknown encoder", unknown, music.Gapless{}},
+		{"impossible padding", invalid, music.Gapless{}},
+		{"short Xing data", append(short, testMP3Frames(1)...), music.Gapless{}},
+		{"wrong frame count", info[:417*4], music.Gapless{}},
+		{"not first frame", append(testMP3Frames(1), info...), music.Gapless{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			must(t, dir.WriteFile("song.mp3", tc.data, 0600))
+			s, err := metadata(dir, "song.mp3")
+			must(t, err)
+			if s.Gapless != tc.want || s.Audio != sha256.Sum256(tc.data) {
+				t.Fatalf("got %+v, want %+v with unchanged audio", s.Gapless, tc.want)
+			}
+		})
+	}
+}
 
 func TestMetadataWithExtendedID3Header(t *testing.T) {
 	dir := testMusic(t)

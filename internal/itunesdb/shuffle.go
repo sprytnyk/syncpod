@@ -217,6 +217,9 @@ func (s *Shuffle) appendTracks(db *Database) (record, error) {
 		r.put(20, 1)
 		copy(r[24:280], path)
 		r.put(284, 1)
+		r.put(288, t.Gapless.Delay)
+		r.put(292, t.Gapless.Padding)
+		le.PutUint64(r[296:], t.Gapless.Samples)
 		mhit := db.sections[1].items[i]
 		r.put(312, mhit.num(288))
 		r.put(316, t.Number)
