@@ -1,7 +1,7 @@
 # VoiceOver for iPod Shuffle
 
-VoiceOver support is experimental. I tested announcements on my
-[Shuffle 4G](../TESTING.txt). The Shuffle 3G is untested.
+VoiceOver announced tracks on my [Shuffle 4G](../TESTING.txt).
+I haven't tested it on a Shuffle 3G.
 
 ## Turn track announcements on or off
 
@@ -41,8 +41,6 @@ find the command, run `uv tool update-shell` and open a new terminal.
 Syncpod defaults to speaker 08 from
 [Aru Medium](https://piperhub.org/model/aru-english-gb-medium/), a female
 British English voice. Run the command for your system to download it.
-If you already have the voice in `~/.syncpod`, move its `.onnx` and
-`.onnx.json` files to the directory after `--download-dir` and skip the download.
 
 ### Linux
 

@@ -19,13 +19,17 @@
   <a href="https://codecov.io/gh/sprytnyk/syncpod"><img src="https://codecov.io/gh/sprytnyk/syncpod/branch/main/graph/badge.svg" alt="Linux test coverage"></a>
 </p>
 
-Syncpod copies MP3s from a directory and its subdirectories to your iPod.
-It skips duplicates and keeps existing tracks and playlists.
+Syncpod is a Go CLI that syncs MP3s to your iPod **without libgpod**.
+It reads and writes `iTunesDB` directly. On an iPod Shuffle, it also
+updates the `iTunesSD` playback database.
 
 [Download syncpod](https://github.com/sprytnyk/syncpod/releases/latest) for
 Linux, macOS or Windows.
 
 ## Sync music
+
+Syncpod scans your music directory and its subdirectories, skips duplicates
+and keeps existing tracks and playlists.
 
 Mount your iPod. Replace `IPOD` with its mountpoint, such as
 `"/media/$USER/IPOD"`. Preview with `-n`, then sync.
@@ -53,8 +57,9 @@ Syncpod needs an existing, uncompressed and unprotected `iTunesDB`.
 
 I haven't tested syncpod on macOS or Windows.
 
-Linux mounted my Video 5.5G read-only until I [converted it to FAT32](docs/fat32.md).
-**Conversion erases the data volume.**
+When I restored my Video 5.5G, macOS formatted the data partition as
+journaled HFS+. Linux mounted it read-only. I could sync after
+[converting it to FAT32](docs/fat32.md). **Conversion erases the data volume.**
 
 ## Settings
 

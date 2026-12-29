@@ -1,8 +1,9 @@
 # Convert an iPod Video 5.5G to FAT32 on Linux
 
-I restored my Video 5.5G on macOS Sonoma 14.7.7 and enabled disk use.
-Linux mounted the journaled HFS+ volume read-only. I could copy music
-to the iPod after converting it to FAT32.
+I restored my Video 5.5G on macOS Sonoma 14.7.7 and again on macOS
+Golden Gate 27.3.1. Both times, macOS formatted the data partition as
+journaled HFS+. Linux mounted it read-only even with disk use enabled.
+After converting it to FAT32, I could sync music on Linux.
 
 **Conversion erases the data volume.** Make a separate backup first.
 
