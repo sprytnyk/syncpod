@@ -21,8 +21,8 @@ type ClearReporter interface {
 	Cleared(string)
 }
 
-func (s *Service) ClearMusic(ctx context.Context, mount string, dryRun bool, report ClearReporter) error {
-	repo, err := s.open("", mount, report.CheckingDatabase)
+func (s *Service) ClearMusic(ctx context.Context, target string, dryRun bool, report ClearReporter) error {
+	repo, err := s.open("", target, report.CheckingDatabase)
 	if err != nil {
 		return err
 	}

@@ -60,7 +60,7 @@ func prepareLabel(ctx context.Context, repo Repository, name string) (LabelChang
 	change := LabelChange{Old: vol.Label, New: label, Unmounts: vol.Unmounts}
 	return change, func(ctx context.Context) error {
 		if err := vol.SetLabel(ctx, label); err != nil {
-			return fmt.Errorf("iPod name is %q, could not confirm volume label %q, retry 'syncpod settings name=NAME IPOD' after mounting: %w", name, label, err)
+			return fmt.Errorf("the iPod name is %q. Could not confirm volume label %q: %w. Remount this iPod and retry 'syncpod settings name=NAME'", name, label, err)
 		}
 		return nil
 	}, nil

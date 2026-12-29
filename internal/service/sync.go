@@ -15,8 +15,24 @@ var ErrTracksFailed = errors.New("some tracks failed")
 
 const SpaceReserve = 256 << 20
 
+type Device struct {
+	Name, Mount string
+}
+
+type AmbiguousDevice struct {
+	Target  string
+	Matches []Device
+}
+
+func (e *AmbiguousDevice) Error() string {
+	if e.Target == "" {
+		return "multiple iPods are mounted. Specify a name or mountpoint"
+	}
+	return fmt.Sprintf("multiple iPods are named %q. Specify a mountpoint", e.Target)
+}
+
 type Request struct {
-	Source, Mount  string
+	Source, Target string
 	DryRun, Verify bool
 }
 
@@ -102,7 +118,7 @@ type Reporter interface {
 	Summary(added, skipped, failed int)
 }
 
-type OpenRepository func(source, mount string, checking func() error) (Repository, error)
+type OpenRepository func(source, target string, checking func() error) (Repository, error)
 
 type Service struct {
 	open OpenRepository
@@ -124,7 +140,7 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 	if req.Source == "" {
 		return errors.New("missing source directory")
 	}
-	repo, err := s.open(req.Source, req.Mount, report.CheckingDatabase)
+	repo, err := s.open(req.Source, req.Target, report.CheckingDatabase)
 	if err != nil {
 		return err
 	}

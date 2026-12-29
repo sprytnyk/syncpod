@@ -57,11 +57,11 @@ type SettingsReporter interface {
 	SettingsUpdated()
 }
 
-func (s *Service) Settings(ctx context.Context, mount string, changes SettingsChange, dryRun bool, report SettingsReporter) error {
+func (s *Service) Settings(ctx context.Context, target string, changes SettingsChange, dryRun bool, report SettingsReporter) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	repo, err := s.open("", mount, nil)
+	repo, err := s.open("", target, nil)
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func (s *Service) Settings(ctx context.Context, mount string, changes SettingsCh
 		Settings: plan.Settings, Changes: changes, Label: label,
 		Recordings: voice.VoiceOverSummary,
 	}
-	if err := report.PreviewSettings(mount, preview); err != nil {
+	if err := report.PreviewSettings(repo.Name(), preview); err != nil {
 		return err
 	}
 	if voice.Unavailable != nil {

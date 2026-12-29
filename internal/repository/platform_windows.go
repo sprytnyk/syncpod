@@ -68,3 +68,29 @@ func freeSpace(path string) (uint64, error) {
 }
 
 func syncDir(*os.Root, string) error { return nil }
+
+func mountpoints() ([]string, error) {
+	const removable, fixed = 2, 3
+	kernel := syscall.NewLazyDLL("kernel32.dll")
+	drives, _, err := kernel.NewProc("GetLogicalDrives").Call()
+	if drives == 0 {
+		return nil, os.NewSyscallError("GetLogicalDrives", err)
+	}
+	driveType := kernel.NewProc("GetDriveTypeW")
+	var paths []string
+	for i := range 26 {
+		if drives&(1<<i) == 0 {
+			continue
+		}
+		path := string(rune('A'+i)) + `:\`
+		root, err := syscall.UTF16PtrFromString(path)
+		if err != nil {
+			return nil, err
+		}
+		kind, _, _ := driveType.Call(uintptr(unsafe.Pointer(root)))
+		if kind == removable || kind == fixed {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
+}

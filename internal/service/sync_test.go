@@ -197,7 +197,7 @@ func TestSyncWithInjectedRepository(t *testing.T) {
 				return repo, nil
 			})
 			var report testReport
-			req := Request{Source: "music", Mount: "iPod", DryRun: tc.dryRun, Verify: true}
+			req := Request{Source: "music", Target: "iPod", DryRun: tc.dryRun, Verify: true}
 			err := svc.Sync(t.Context(), req, &report)
 			if !slices.Equal(repo.calls, tc.wantCalls) {
 				t.Fatalf("calls %v, want %v", repo.calls, tc.wantCalls)

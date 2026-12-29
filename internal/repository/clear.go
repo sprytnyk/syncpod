@@ -279,7 +279,7 @@ func (c *cleanup) apply(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if err := c.finish(ctx); err != nil {
-		return "", fmt.Errorf("cleanup interrupted, rerun 'syncpod clear IPOD': %w", err)
+		return "", fmt.Errorf("music cleanup stopped: %w. Run 'syncpod clear' again on this iPod", err)
 	}
 	return filepath.Join(dir.Name(), c.journal.Backup), nil
 }

@@ -20,11 +20,12 @@ type Syncer interface {
 
 type Controller struct {
 	syncer  Syncer
+	list    func() ([]service.Device, error)
 	version string
 }
 
-func New(syncer Syncer, version string) *Controller {
-	return &Controller{syncer: syncer, version: version}
+func New(syncer Syncer, list func() ([]service.Device, error), version string) *Controller {
+	return &Controller{syncer: syncer, list: list, version: version}
 }
 
 type options struct {
@@ -52,6 +53,9 @@ func parseOptions(args []string) (options, error) {
 		args = args[1:]
 		if arg == "--" {
 			break
+		}
+		if o.cmd.name == "list" && arg != "-h" && arg != "--help" {
+			return o, fmt.Errorf("unknown option %q", arg)
 		}
 		switch arg {
 		case "-n", "--dry-run":
@@ -88,29 +92,34 @@ func parseOptions(args []string) (options, error) {
 
 func (o *options) parseArguments(args []string) error {
 	switch o.cmd.name {
-	case "settings":
-		if len(args) == 0 || args[len(args)-1] == "" {
-			return errors.New("expected an iPod mountpoint")
+	case "":
+		if len(args) == 0 || args[0] == "" {
+			return errors.New("expected a source directory")
 		}
-		o.ipod = args[len(args)-1]
-		if o.dryRun && len(args) == 1 {
-			return errors.New("specify a setting to preview with --dry-run")
+		o.source, args = args[0], args[1:]
+	case "list":
+		if len(args) != 0 {
+			return errors.New("list takes no arguments")
 		}
-		return o.parseSettings(args[:len(args)-1])
-	case "voiceover", "clear", "eject":
-		if o.cmd.name == "voiceover" && !o.rebuild {
+		return nil
+	case "voiceover":
+		if !o.rebuild {
 			return errors.New("expected --rebuild. Use 'syncpod settings' to turn VoiceOver on or off")
 		}
-		if len(args) != 1 || args[0] == "" {
-			return errors.New("expected an iPod mountpoint")
-		}
-		o.ipod = args[0]
-	default:
-		if len(args) != 2 || args[0] == "" || args[1] == "" {
-			return errors.New("expected a source directory and an iPod mountpoint")
-		}
-		o.source, o.ipod = args[0], args[1]
+	case "settings":
+		return o.parseSettings(args)
 	}
+	return o.parseTarget(args)
+}
+
+func (o *options) parseTarget(args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	if len(args) != 1 || args[0] == "" {
+		return errors.New("expected one iPod name or mountpoint")
+	}
+	o.ipod = args[0]
 	return nil
 }
 
@@ -134,6 +143,12 @@ func (c *Controller) Run(ctx context.Context, args []string, in io.Reader, out, 
 	}
 
 	switch o.cmd.name {
+	case "list":
+		var devices []service.Device
+		devices, err = c.list()
+		if err == nil {
+			err = writeDevices(out, devices)
+		}
 	case "voiceover":
 		err = c.syncer.RebuildVoiceOver(ctx, o.ipod, o.dryRun, report)
 	case "settings":
@@ -147,7 +162,7 @@ func (c *Controller) Run(ctx context.Context, args []string, in io.Reader, out, 
 		}
 	default:
 		report.syncing = !o.dryRun
-		req := service.Request{Source: o.source, Mount: o.ipod, DryRun: o.dryRun, Verify: o.verify}
+		req := service.Request{Source: o.source, Target: o.ipod, DryRun: o.dryRun, Verify: o.verify}
 		err = c.syncer.Sync(ctx, req, report)
 	}
 	if err == nil {
@@ -156,9 +171,30 @@ func (c *Controller) Run(ctx context.Context, args []string, in io.Reader, out, 
 	report.finishInline()
 	if !errors.Is(err, service.ErrTracksFailed) {
 		printError(stderr, err)
+		var ambiguous *service.AmbiguousDevice
+		if errors.As(err, &ambiguous) {
+			writeDevices(stderr, ambiguous.Matches)
+		}
 	}
 	if errors.Is(err, context.Canceled) {
 		return 130
 	}
 	return 1
+}
+
+func writeDevices(out io.Writer, devices []service.Device) error {
+	if len(devices) == 0 {
+		_, err := fmt.Fprintln(out, "No mounted iPods found.")
+		return err
+	}
+	for _, d := range devices {
+		name := clean(d.Name)
+		if name == "" {
+			name = "(name unavailable)"
+		}
+		if _, err := fmt.Fprintf(out, "%s\t%s\n", name, clean(d.Mount)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -43,11 +43,11 @@ func lockRun() (*os.File, error) {
 	return file, nil
 }
 
-func (b Backends) Open(source, mount string, checking func() error) (service.Repository, error) {
-	return b.open(source, mount, openDevice, checking)
+func (b Backends) Open(source, target string, checking func() error) (service.Repository, error) {
+	return b.open(source, target, localDevices.selectDevice, checking)
 }
 
-func (b Backends) open(source, mount string, open func(string) (*os.Root, error), checking func() error) (_ service.Repository, err error) {
+func (b Backends) open(source, target string, open func(string) (*os.Root, error), checking func() error) (_ service.Repository, err error) {
 	lock, err := lockRun()
 	if err != nil {
 		return nil, err
@@ -64,7 +64,7 @@ func (b Backends) open(source, mount string, open func(string) (*os.Root, error)
 			return nil, err
 		}
 	}
-	dir, err := open(mount)
+	dir, err := open(target)
 	if err != nil {
 		return nil, err
 	}
@@ -146,5 +146,5 @@ func checkPendingClear(dir *os.Root) error {
 	if err != nil {
 		return err
 	}
-	return errors.New("interrupted music cleanup, run 'syncpod clear IPOD' first")
+	return errors.New("music cleanup stopped. Run 'syncpod clear' on this iPod first")
 }

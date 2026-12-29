@@ -50,7 +50,7 @@ func TestVoiceOverWithoutNewMusic(t *testing.T) {
 	repo := new(voiceRepository)
 	svc := New(func(string, string, func() error) (Repository, error) { return repo, nil })
 	var report scanReport
-	req := Request{Source: "music", Mount: "iPod", DryRun: true}
+	req := Request{Source: "music", Target: "iPod", DryRun: true}
 	if err := svc.Sync(t.Context(), req, &report); err != nil || repo.prepared {
 		t.Fatalf("preview prepared VoiceOver, err=%v", err)
 	}

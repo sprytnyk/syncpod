@@ -184,7 +184,7 @@ func TestCachedDeviceTracks(t *testing.T) {
 			return lib, nil
 		}
 		backends := Backends{ITunesDB: open}
-		app := controller.New(service.New(backends.openTest), "test")
+		app := controller.New(service.New(backends.openTest), nil, "test")
 		var out bytes.Buffer
 		code := app.Run(t.Context(), []string{"-n", source.Name(), dir.Name()}, nil, &out, &out)
 		if code != 0 || !strings.Contains(out.String(), want) || cache.dirty != dirty {

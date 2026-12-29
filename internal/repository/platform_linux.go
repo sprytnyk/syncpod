@@ -3,6 +3,7 @@ package repository
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -24,4 +25,32 @@ func prepareVerification(f *os.File) error {
 		return os.NewSyscallError("fadvise", errno)
 	}
 	return nil
+}
+
+func mountpoints() ([]string, error) {
+	data, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return nil, err
+	}
+	return localMounts(string(data)), nil
+}
+
+func localMounts(info string) []string {
+	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	var paths []string
+	for line := range strings.SplitSeq(info, "\n") {
+		before, after, ok := strings.Cut(line, " - ")
+		if !ok {
+			continue
+		}
+		_, source, _ := strings.Cut(after, " ")
+		if !strings.HasPrefix(source, "/dev/") {
+			continue
+		}
+		fields := strings.SplitN(before, " ", 6)
+		if len(fields) == 6 && fields[3] == "/" && fields[4] != "/" {
+			paths = append(paths, unescape.Replace(fields[4]))
+		}
+	}
+	return paths
 }

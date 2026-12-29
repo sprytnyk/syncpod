@@ -22,6 +22,14 @@ func (p playlist) title() (string, error) {
 	return title.text()
 }
 
+func ReadDeviceName(data []byte, shuffle bool) (string, error) {
+	db, err := parseDatabase(data, shuffle)
+	if err != nil {
+		return "", err
+	}
+	return db.DeviceName()
+}
+
 func (db *Database) DeviceName() (string, error) {
 	var name string
 	for kind, s := range db.playlistSections {

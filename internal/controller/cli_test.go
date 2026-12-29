@@ -13,9 +13,9 @@ import (
 
 func TestCLI(t *testing.T) {
 	const version = "1.2.3"
-	run := New(nil, version).Run
+	run := New(nil, nil, version).Run
 	t.Setenv("NO_COLOR", "1")
-	const synopsis = "usage: syncpod [options] SOURCE IPOD\n       syncpod COMMAND [options] ..."
+	const synopsis = "usage: syncpod [options] SOURCE [IPOD]\n       syncpod COMMAND [options] ..."
 	for _, flag := range []string{"--help", "-h", "-v", "--version"} {
 		var out, stderr bytes.Buffer
 		if code := run(t.Context(), []string{flag}, nil, &out, &stderr); code != 0 || stderr.Len() > 0 {
@@ -33,9 +33,12 @@ func TestCLI(t *testing.T) {
 		const want = synopsis + `
 
 Sync MP3s to an iPod. Syncpod skips duplicates and keeps existing tracks.
+If only one iPod is mounted, omit IPOD. Otherwise, use the exact name
+or mountpoint from 'syncpod list'.
 Run 'syncpod COMMAND -h' for command options.
 
 commands:
+  list           List mounted iPods by name and mountpoint.
   settings       Show or change iPod settings.
   voiceover      Rebuild VoiceOver recordings on a Shuffle.
   clear          Delete music and regular playlists from the iPod.
@@ -52,7 +55,7 @@ options:
 			t.Fatalf("unexpected help:\n%s", &out)
 		}
 	}
-	for _, args := range [][]string{nil, {"--verbose"}, {"-nv"}, {"-vn"}, {"music"}, {"music", "device", "extra"}, {"--apply", "a", "b"}, {"--source", "a", "b"}, {"--unknown"}, {"--rename", "name", "IPOD"}, {"--voiceover", "off", "IPOD"}} {
+	for _, args := range [][]string{nil, {"--verbose"}, {"-nv"}, {"-vn"}, {"music", ""}, {"music", "device", "extra"}, {"--apply", "a", "b"}, {"--source", "a", "b"}, {"--unknown"}, {"--rename", "name", "IPOD"}, {"--voiceover", "off", "IPOD"}} {
 		var out, stderr bytes.Buffer
 		if code := run(t.Context(), args, nil, &out, &stderr); code != 2 || !strings.Contains(stderr.String(), synopsis) {
 			t.Errorf("%v: %d %s", args, code, stderr.String())
@@ -60,17 +63,61 @@ options:
 	}
 }
 
+func TestOptionalTarget(t *testing.T) {
+	for _, args := range [][]string{
+		{"music"}, {"settings"}, {"clear"}, {"eject"}, {"voiceover", "--rebuild"},
+	} {
+		got, err := parseOptions(args)
+		if err != nil || got.ipod != "" {
+			t.Errorf("%q: %+v, %v", args, got, err)
+		}
+	}
+	got, err := parseOptions([]string{"settings", "-n", "name=My iPod", "voiceover=on"})
+	if err != nil || got.ipod != "" || got.changes.Name != "My iPod" || got.changes.VoiceOver != service.On {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	got, err = parseOptions([]string{"settings", "name=Red/Blue", "./drive=1"})
+	if err != nil || got.ipod != "./drive=1" || got.changes.Name != "Red/Blue" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for _, args := range [][]string{
+		{"settings", "-n"}, {"settings", "wrong=on"}, {"settings", "name="},
+		{"settings", "name=red", ""}, {"settings", "Red", "name=Blue"},
+		{"list", "Red"}, {"list", "--verbose"}, {"list", "-n"},
+	} {
+		if _, err := parseOptions(args); err == nil {
+			t.Errorf("accepted %q", args)
+		}
+	}
+}
+
+func TestList(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	list := func() ([]service.Device, error) {
+		return []service.Device{{Name: "My\niPod", Mount: "/media/RED\t1"}}, nil
+	}
+	var out bytes.Buffer
+	run := New(nil, list, "test").Run
+	if code := run(t.Context(), []string{"list"}, nil, &out, &out); code != 0 || out.String() != "My�iPod\t/media/RED�1\n" {
+		t.Fatalf("exit %d, output %q", code, &out)
+	}
+	out.Reset()
+	if code := run(t.Context(), []string{"list", "-h"}, nil, &out, &out); code != 0 || !strings.HasPrefix(out.String(), "usage: syncpod list\n") || strings.Contains(out.String(), "--dry-run") {
+		t.Fatalf("exit %d, output %q", code, &out)
+	}
+}
+
 func TestCommandHelp(t *testing.T) {
-	run := New(nil, "test").Run
+	run := New(nil, nil, "test").Run
 	ansi := regexp.MustCompile("\x1b\\[[0-9;]+m")
 	for _, tc := range []struct {
 		name, args, detail string
 	}{
-		{"", "SOURCE IPOD", "Run 'syncpod COMMAND -h' for command options."},
-		{"settings", "[KEY=VALUE ...] IPOD", "manual|automatic"},
-		{"voiceover", "--rebuild IPOD", "including Apple's originals"},
-		{"clear", "IPOD", "Deletion is permanent."},
-		{"eject", "IPOD", "Wait for confirmation before unplugging it."},
+		{"", "SOURCE [IPOD]", "Run 'syncpod COMMAND -h' for command options."},
+		{"settings", "[KEY=VALUE ...] [IPOD]", "manual|automatic"},
+		{"voiceover", "--rebuild [IPOD]", "including Apple's originals"},
+		{"clear", "[IPOD]", "Deletion is permanent."},
+		{"eject", "[IPOD]", "Wait for confirmation before unplugging it."},
 	} {
 		args := []string{"-h"}
 		prefix := "usage: syncpod "
@@ -118,7 +165,7 @@ func TestCommandHelp(t *testing.T) {
 
 func TestCommandErrors(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	run := New(nil, "test").Run
+	run := New(nil, nil, "test").Run
 	for _, name := range []string{"settings", "voiceover", "clear", "eject"} {
 		var out, stderr bytes.Buffer
 		code := run(t.Context(), []string{name, "--verify"}, nil, &out, &stderr)
@@ -137,12 +184,12 @@ func TestCommandErrors(t *testing.T) {
 }
 
 func TestCommandNamesAsPaths(t *testing.T) {
-	for _, name := range []string{"settings", "voiceover", "clear", "eject"} {
+	for _, name := range []string{"list", "settings", "voiceover", "clear", "eject"} {
 		for _, args := range [][]string{{"./" + name, "IPOD"}, {"--", name, "IPOD"}} {
 			syncer := &testSyncer{}
 			var out bytes.Buffer
-			code := New(syncer, "test").Run(t.Context(), args, nil, &out, &out)
-			want := service.Request{Source: args[len(args)-2], Mount: "IPOD"}
+			code := New(syncer, nil, "test").Run(t.Context(), args, nil, &out, &out)
+			want := service.Request{Source: args[len(args)-2], Target: "IPOD"}
 			if code != 0 || syncer.request != want {
 				t.Fatalf("%v: exit %d, request %+v, %s", args, code, syncer.request, &out)
 			}
@@ -180,7 +227,7 @@ func TestClearOptions(t *testing.T) {
 	if err != nil || got.cmd.name != "clear" || !got.dryRun || !got.verbose || got.ipod != "iPod mount" {
 		t.Fatalf("%+v %v", got, err)
 	}
-	for _, args := range [][]string{{"clear"}, {"clear", ""}, {"clear", "source", "device"}, {"clear", "--verify", "device"}, {"--clear-music", "device"}} {
+	for _, args := range [][]string{{"clear", ""}, {"clear", "source", "device"}, {"clear", "--verify", "device"}, {"--clear-music", "device"}} {
 		if _, err := parseOptions(args); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
@@ -201,13 +248,13 @@ func TestSettingsOptions(t *testing.T) {
 	if err != nil || got.cmd.name != "settings" || got.ipod != "iPod mount" || !got.verbose {
 		t.Fatalf("%+v %v", got, err)
 	}
-	for _, args := range [][]string{{"settings"}, {"settings", ""}, {"settings", "-n", "IPOD"}, {"settings", "set", "IPOD"}, {"settings", "--verify", "IPOD"}} {
+	for _, args := range [][]string{{"settings", ""}, {"settings", "-n", "IPOD"}, {"settings", "set", "IPOD"}, {"settings", "--verify", "IPOD"}} {
 		if _, err := parseOptions(args); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
 	}
 	var out bytes.Buffer
-	code := New(nil, "test").Run(t.Context(), []string{"settings", "-h"}, nil, &out, &out)
+	code := New(nil, nil, "test").Run(t.Context(), []string{"settings", "-h"}, nil, &out, &out)
 	if code != 0 || !strings.Contains(out.String(), "name=\"My iPod\" voiceover=on") || !strings.Contains(out.String(), "--dry-run") {
 		t.Fatal(out.String())
 	}
@@ -226,7 +273,7 @@ func TestSettingsChanges(t *testing.T) {
 	} {
 		var out, stderr bytes.Buffer
 		cmd := append(append([]string{"settings"}, args...), "IPOD")
-		if code := New(nil, "test").Run(t.Context(), cmd, nil, &out, &stderr); code != 2 || out.Len() != 0 {
+		if code := New(nil, nil, "test").Run(t.Context(), cmd, nil, &out, &stderr); code != 2 || out.Len() != 0 {
 			t.Errorf("%v: exit %d, %s", cmd, code, &stderr)
 		}
 	}
@@ -244,7 +291,7 @@ func (*testSyncer) ClearMusic(context.Context, string, bool, service.ClearReport
 }
 
 func (s *testSyncer) Eject(_ context.Context, mount string, dryRun bool, report service.EjectReporter) error {
-	s.request = service.Request{Mount: mount, DryRun: dryRun}
+	s.request = service.Request{Target: mount, DryRun: dryRun}
 	if err := report.PreviewEject(mount); err != nil {
 		return err
 	}
@@ -253,7 +300,7 @@ func (s *testSyncer) Eject(_ context.Context, mount string, dryRun bool, report 
 
 func TestEject(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	for _, args := range [][]string{{"eject"}, {"eject", ""}, {"eject", "a", "b"}, {"eject", "--verify", "a"}} {
+	for _, args := range [][]string{{"eject", ""}, {"eject", "a", "b"}, {"eject", "--verify", "a"}} {
 		if _, err := parseOptions(args); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
@@ -274,8 +321,8 @@ func TestEject(t *testing.T) {
 		syncer := &testSyncer{err: tc.err}
 		args := append([]string{"eject"}, tc.flags...)
 		var out, stderr bytes.Buffer
-		code := New(syncer, "test").Run(t.Context(), append(args, "--", "-my iPod"), nil, &out, &stderr)
-		want := service.Request{Mount: "-my iPod", DryRun: tc.dry}
+		code := New(syncer, nil, "test").Run(t.Context(), append(args, "--", "-my iPod"), nil, &out, &stderr)
+		want := service.Request{Target: "-my iPod", DryRun: tc.dry}
 		if syncer.request != want || code != tc.code || out.String() != tc.out || tc.err != nil && !strings.Contains(stderr.String(), tc.err.Error()) {
 			t.Fatalf("%v: request %+v, exit %d, stdout %q, stderr %q", args, syncer.request, code, &out, &stderr)
 		}
@@ -299,7 +346,7 @@ func TestVoiceOverOptions(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{}, {"iPod"}, {"on", "iPod"}, {"off", "iPod"}, {"rebuild", "iPod"},
-		{"--rebuild"}, {"--rebuild", "--rebuild", "iPod"}, {"--rebuild", "on", "iPod"},
+		{"--rebuild", "--rebuild", "iPod"}, {"--rebuild", "on", "iPod"},
 		{"--", "--rebuild", "iPod"}, {"--rebuild", "--verify", "iPod"},
 	} {
 		if _, err := parseOptions(append([]string{"voiceover"}, args...)); err == nil {
@@ -331,8 +378,8 @@ func TestSyncExitCodes(t *testing.T) {
 	} {
 		syncer := &testSyncer{err: tc.err}
 		var out, stderr bytes.Buffer
-		code := New(syncer, "test").Run(t.Context(), []string{"--verify", "-n", "--", "-music", "iPod"}, nil, &out, &stderr)
-		want := service.Request{Source: "-music", Mount: "iPod", DryRun: true, Verify: true}
+		code := New(syncer, nil, "test").Run(t.Context(), []string{"--verify", "-n", "--", "-music", "iPod"}, nil, &out, &stderr)
+		want := service.Request{Source: "-music", Target: "iPod", DryRun: true, Verify: true}
 		if syncer.request != want || code != tc.code || stderr.String() != tc.message {
 			t.Errorf("%v: request %+v, exit %d, stderr %q", tc.err, syncer.request, code, stderr.String())
 		}

@@ -88,7 +88,7 @@ func TestSyncWithInjectedBackend(t *testing.T) {
 		return &testBackend{store}, nil
 	}
 	backends := Backends{ITunesDB: OpenITunesDB, Shuffle: open}
-	app := controller.New(service.New(backends.openTest), "test")
+	app := controller.New(service.New(backends.openTest), nil, "test")
 	var out bytes.Buffer
 	code := app.Run(t.Context(), []string{"--verify", source.Name(), dir.Name()}, nil, &out, &out)
 	if code != 0 || !strings.Contains(out.String(), "Verified 1/1") || !strings.Contains(out.String(), "Added 1 track, skipped 1 duplicate.") {

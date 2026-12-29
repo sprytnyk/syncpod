@@ -14,7 +14,7 @@ import (
 func TestEjectRequiresMountAndLock(t *testing.T) {
 	dir := newDevice(t)
 	b := Backends{ITunesDB: OpenITunesDB, Shuffle: OpenShuffle}
-	app := controller.New(service.New(b.Open), "test")
+	app := controller.New(service.New(b.Open), nil, "test")
 	var out, stderr bytes.Buffer
 	args := []string{"eject", "-n", dir.Name()}
 	if code := app.Run(t.Context(), args, nil, &out, &stderr); code != 1 || !strings.Contains(stderr.String(), "not a mounted iPod") {

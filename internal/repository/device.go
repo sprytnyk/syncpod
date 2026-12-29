@@ -28,10 +28,7 @@ const (
 	playbackBase   = syncpodDir + "/iTunesSD"
 )
 
-func openDevice(path string) (*os.Root, error) {
-	if path == "" {
-		return nil, errors.New("missing iPod mountpoint")
-	}
+func openMount(path string) (*os.Root, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err

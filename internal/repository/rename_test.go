@@ -30,7 +30,7 @@ func renameCLI(t *testing.T, dir *os.Root, vol service.Volume, code int, flags .
 			return nil, err
 		}
 		return renameRepo{repo, vol}, nil
-	}), "test")
+	}), nil, "test")
 	var out bytes.Buffer
 	if got := app.Run(t.Context(), append(flags, dir.Name()), nil, &out, &out); got != code {
 		t.Fatalf("exit %d, want %d: %s", got, code, out.String())
@@ -77,7 +77,7 @@ func TestRenameDevice(t *testing.T) {
 				t.Fatalf("preview created backup: %v", err)
 			}
 			out = renameCLI(t, dir, v, 1, "settings", "--verbose", "name="+name)
-			if !strings.Contains(out, "busy") || !strings.Contains(out, "retry 'syncpod settings name=NAME IPOD'") || !strings.Contains(out, backup) || writes != 1 {
+			if !strings.Contains(out, "busy") || !strings.Contains(out, "Remount this iPod and retry 'syncpod settings name=NAME'") || !strings.Contains(out, backup) || writes != 1 {
 				t.Fatal(out)
 			}
 			must(t, verifyFile(dir, backup, db))
@@ -123,7 +123,7 @@ func TestRenameInterruptedClear(t *testing.T) {
 	must(t, dir.MkdirAll(syncpodDir, 0700))
 	must(t, dir.WriteFile(clearPending, nil, 0600))
 	out := renameCLI(t, dir, service.Volume{}, 1, "settings", "name=Blue")
-	if !strings.Contains(out, "'syncpod clear IPOD' first") {
+	if !strings.Contains(out, "'syncpod clear' on this iPod first") {
 		t.Fatal(out)
 	}
 }

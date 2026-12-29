@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"syncpod/internal/service"
@@ -25,11 +27,15 @@ func settingFields(p *service.Preferences) []settingField {
 func (o *options) parseSettings(args []string) error {
 	fields := append(settingFields(&o.changes.Preferences), settingField{"voiceover", "Track VoiceOver", "off", "on", &o.changes.VoiceOver})
 	seen := make(map[string]bool)
-	for _, arg := range args {
-		key, value, ok := strings.Cut(arg, "=")
-		if !ok || key == "" || value == "" {
-			return fmt.Errorf("expected KEY=VALUE, got %q", arg)
+	for len(args) > 0 {
+		key, value, ok := strings.Cut(args[0], "=")
+		if !ok || strings.Contains(filepath.ToSlash(key), "/") {
+			break
 		}
+		if key == "" || value == "" {
+			return fmt.Errorf("expected KEY=VALUE, got %q", args[0])
+		}
+		args = args[1:]
 		if seen[key] {
 			return fmt.Errorf("duplicate setting %q", key)
 		}
@@ -42,7 +48,10 @@ func (o *options) parseSettings(args []string) error {
 			return err
 		}
 	}
-	return nil
+	if o.dryRun && len(seen) == 0 {
+		return errors.New("specify a setting to preview with --dry-run")
+	}
+	return o.parseTarget(args)
 }
 
 func setToggle(fields []settingField, key, value string) error {

@@ -493,7 +493,7 @@ func TestRestoreRejectsUncertainLibrary(t *testing.T) {
 				db[16]++
 			case "pending clear":
 				must(t, dir.WriteFile(clearPending, nil, 0600))
-				want = "syncpod clear IPOD"
+				want = "syncpod clear"
 			case "mismatched backup":
 				must(t, dir.WriteFile(backups[0], sd, 0600))
 			case "missing music":

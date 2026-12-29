@@ -28,8 +28,8 @@ type VoiceOverReporter interface {
 	Warning(error)
 }
 
-func (s *Service) RebuildVoiceOver(ctx context.Context, mount string, dryRun bool, report VoiceOverReporter) error {
-	repo, err := s.open("", mount, report.CheckingDatabase)
+func (s *Service) RebuildVoiceOver(ctx context.Context, target string, dryRun bool, report VoiceOverReporter) error {
+	repo, err := s.open("", target, report.CheckingDatabase)
 	if err != nil {
 		return err
 	}

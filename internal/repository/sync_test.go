@@ -91,7 +91,7 @@ func loadLibrary(t *testing.T, source, dir *os.Root) *itunesLibrary {
 
 func testCLI() *controller.Controller {
 	backends := Backends{ITunesDB: OpenITunesDB, Shuffle: OpenShuffle}
-	return controller.New(service.New(backends.openTest), "test")
+	return controller.New(service.New(backends.openTest), nil, "test")
 }
 
 func runSync(t *testing.T, source, dir *os.Root, out, stderr io.Writer, flags ...string) int {
@@ -440,7 +440,7 @@ func TestDeviceChecks(t *testing.T) {
 	dir := newDevice(t)
 	source := testMusic(t)
 	backends := Backends{ITunesDB: OpenITunesDB, Shuffle: OpenShuffle}
-	for _, mount := range []string{"", dir.Name(), dir.Name() + "/missing"} {
+	for _, mount := range []string{dir.Name(), dir.Name() + "/missing"} {
 		if _, err := backends.Open(source.Name(), mount, nil); err == nil {
 			t.Fatalf("accepted invalid mountpoint %q", mount)
 		}
