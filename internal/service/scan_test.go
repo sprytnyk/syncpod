@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io/fs"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	"syncpod/internal/music"
 )
@@ -139,4 +141,23 @@ func TestArtistArticle(t *testing.T) {
 	if key("The Beatles", "End, The") == want {
 		t.Fatal("moved the article in a song title")
 	}
+}
+
+func TestReadSourcesStopsEarly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		paths := strings.Fields("a b c d e f g h i j k l m n o p")
+		var got []string
+		for song, err := range readSources(t.Context(), &testRepository{}, paths) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, song.Source)
+			if len(got) == 5 {
+				break
+			}
+		}
+		if !slices.Equal(got, paths[:5]) {
+			t.Fatalf("read %v, want %v", got, paths[:5])
+		}
+	})
 }

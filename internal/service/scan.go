@@ -3,8 +3,11 @@ package service
 import (
 	"context"
 	"fmt"
+	"iter"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"unicode"
 
 	"syncpod/internal/music"
@@ -139,11 +142,8 @@ func scan(ctx context.Context, repo Repository, report Reporter) (scanResult, er
 	if err := report.ScanProgress(0, len(paths)); err != nil {
 		return result, err
 	}
-	for i, path := range paths {
-		if err := ctx.Err(); err != nil {
-			return result, err
-		}
-		s, err := repo.ReadSource(path)
+	done := 0
+	for s, err := range readSources(ctx, repo, paths) {
 		var duplicate *candidate
 		if err == nil {
 			duplicate, err = seen.duplicate(s)
@@ -166,9 +166,50 @@ func scan(ctx context.Context, repo Repository, report Reporter) (scanResult, er
 			result.songs = append(result.songs, s)
 			seen.add(music.Track{Tags: s.Tags}, &s)
 		}
-		if err := report.ScanProgress(i+1, len(paths)); err != nil {
+		done++
+		if err := report.ScanProgress(done, len(paths)); err != nil {
 			return result, err
 		}
 	}
-	return result, nil
+	return result, ctx.Err()
+}
+
+func readSources(ctx context.Context, repo Repository, paths []string) iter.Seq2[Song, error] {
+	return func(yield func(Song, error) bool) {
+		type result struct {
+			song Song
+			err  error
+		}
+		workers := min(4, runtime.GOMAXPROCS(0), len(paths))
+		streams := make([]chan result, workers)
+		var readers sync.WaitGroup
+		ctx, cancel := context.WithCancel(ctx)
+		defer func() {
+			cancel()
+			readers.Wait()
+		}()
+		for worker := range workers {
+			streams[worker] = make(chan result, 1)
+			readers.Go(func() {
+				for i := worker; i < len(paths) && ctx.Err() == nil; i += workers {
+					song, err := repo.ReadSource(paths[i])
+					select {
+					case streams[worker] <- result{song, err}:
+					case <-ctx.Done():
+						return
+					}
+				}
+			})
+		}
+		for i := range paths {
+			select {
+			case next := <-streams[i%workers]:
+				if ctx.Err() != nil || !yield(next.song, next.err) {
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
 }
