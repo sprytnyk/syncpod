@@ -20,12 +20,13 @@ import (
 )
 
 const (
-	musicDir       = "iPod_Control/Music"
-	itunesDir      = "iPod_Control/iTunes"
-	syncpodDir     = "iPod_Control/syncpod"
-	stagedSongBase = syncpodDir + "/syncpod.mp3"
-	databaseBase   = syncpodDir + "/iTunesDB"
-	playbackBase   = syncpodDir + "/iTunesSD"
+	musicDir           = "iPod_Control/Music"
+	itunesDir          = "iPod_Control/iTunes"
+	syncpodDir         = "iPod_Control/syncpod"
+	songsPerStagingDir = 128
+	stagedSongBase     = syncpodDir + "/syncpod.mp3"
+	databaseBase       = syncpodDir + "/iTunesDB"
+	playbackBase       = syncpodDir + "/iTunesSD"
 )
 
 func openMount(path string) (*os.Root, error) {
@@ -287,17 +288,17 @@ func verifyContents(dir *os.Root, name string, expected []byte) error {
 	return nil
 }
 
-func copySong(source, dir *os.Root, s service.Song) (createdFile, error) {
+func copySong(source, dir *os.Root, base string, s service.Song) (createdFile, error) {
 	f, err := source.Open(s.Source)
 	if err != nil {
 		return createdFile{}, err
 	}
 	defer f.Close()
-	return writeSong(dir, f, s)
+	return writeSong(dir, base, f, s)
 }
 
-func writeSong(dir *os.Root, src io.Reader, s service.Song) (createdFile, error) {
-	file, err := createTemp(dir, stagedSongBase, src, s.Size)
+func writeSong(dir *os.Root, base string, src io.Reader, s service.Song) (createdFile, error) {
+	file, err := createTemp(dir, base, src, s.Size)
 	if err != nil {
 		return file, err
 	}
@@ -379,6 +380,8 @@ func (p *musicTransfer) stageSongs(ctx context.Context, progress service.Progres
 		return nil, err
 	}
 	tracks := make([]createdFile, len(p.targets))
+	base := stagedSongBase
+	staged := 0
 	for i, t := range p.targets {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -389,10 +392,18 @@ func (p *musicTransfer) stageSongs(ctx context.Context, progress service.Progres
 			tracks[i] = createdFile{path: path, info: info, digest: p.songs[i].Digest}
 		} else {
 			action = service.Copied
-			file, err := copySong(p.source, p.dir, p.songs[i])
+			if len(p.targets) > songsPerStagingDir && staged%songsPerStagingDir == 0 {
+				name := syncpodDir + "/songs." + rand.Text()
+				if err := p.dir.Mkdir(name, 0700); err != nil {
+					return nil, err
+				}
+				base = name + "/syncpod.mp3"
+			}
+			file, err := copySong(p.source, p.dir, base, p.songs[i])
 			if err != nil {
 				return nil, err
 			}
+			staged++
 			tracks[i] = file
 		}
 		if err := progress(action, i+1); err != nil {
@@ -428,6 +439,7 @@ func (p *musicTransfer) publishSongs(ctx context.Context, tracks []createdFile, 
 		return nil, err
 	}
 	var created []createdFile
+	stagingDirs := map[string]bool{}
 	changedDirs := map[string]bool{}
 	for i, file := range tracks {
 		if err := ctx.Err(); err != nil {
@@ -435,12 +447,15 @@ func (p *musicTransfer) publishSongs(ctx context.Context, tracks []createdFile, 
 		}
 		path := p.targets[i].Path
 		if file.path != path {
-			if err := publishNew(p.dir, file.path, path); err != nil {
+			if err := publishSong(p.dir, file.path, path); err != nil {
 				return created, err
 			}
 			info, err := statRegularFile(p.dir, path, p.songs[i].Size)
 			if err != nil {
 				return created, err
+			}
+			if name := filepath.ToSlash(filepath.Dir(file.path)); name != syncpodDir {
+				stagingDirs[name] = true
 			}
 			file.path, file.info = path, info
 			created = append(created, file)
@@ -454,6 +469,11 @@ func (p *musicTransfer) publishSongs(ctx context.Context, tracks []createdFile, 
 	if len(changedDirs) > 0 {
 		if err := progress(service.SyncingDirectories, 0); err != nil {
 			return created, err
+		}
+		for name := range stagingDirs {
+			if err := p.dir.Remove(name); err != nil {
+				return created, err
+			}
 		}
 		changedDirs[syncpodDir] = true
 	}

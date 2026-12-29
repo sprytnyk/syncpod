@@ -94,3 +94,5 @@ func mountpoints() ([]string, error) {
 	}
 	return paths, nil
 }
+
+func publishSong(dir *os.Root, staged, target string) error { return publishNew(dir, staged, target) }

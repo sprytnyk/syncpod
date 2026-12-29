@@ -174,6 +174,9 @@ func assertNoStaging(t *testing.T, dir *os.Root) {
 	t.Helper()
 	temps, err := fs.Glob(dir.FS(), syncpodDir+"/*.tmp")
 	must(t, err)
+	dirs, err := fs.Glob(dir.FS(), syncpodDir+"/songs.*")
+	must(t, err)
+	temps = append(temps, dirs...)
 	if len(temps) != 0 {
 		t.Fatalf("unexpected temporary files: %v", temps)
 	}
@@ -275,7 +278,7 @@ func TestRetryAfterPartialCopy(t *testing.T) {
 		device, err := os.OpenRoot(dir.Name())
 		must(t, err)
 		reader := io.MultiReader(bytes.NewReader(partial), disconnectReader{device})
-		if _, err := writeSong(device, reader, p.songs[0]); !errors.Is(err, io.ErrUnexpectedEOF) {
+		if _, err := writeSong(device, stagedSongBase, reader, p.songs[0]); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("expected interrupted copy, got %v", err)
 		}
 		if _, err := dir.Lstat(path); !os.IsNotExist(err) {
@@ -331,7 +334,7 @@ func TestRetryAfterDisconnect(t *testing.T) {
 	must(t, verifyFile(dir, databasePath, original))
 	files, err := fs.Glob(dir.FS(), musicDir+"/F*/*.MP3")
 	must(t, err)
-	temps, err := fs.Glob(dir.FS(), stagedSongBase+".*.tmp")
+	temps, err := fs.Glob(dir.FS(), syncpodDir+"/songs.*/syncpod.mp3.*.tmp")
 	must(t, err)
 	if len(files) != 0 || len(temps) != 100 || len(targets) != 200 {
 		t.Fatalf("interrupted with %d staged, %d published of %d", len(temps), len(files), len(targets))

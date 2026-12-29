@@ -7,6 +7,9 @@ import (
 	"regexp"
 )
 
+var stagingDir = regexp.MustCompile(`^songs\.[A-Z2-7]{26}$`)
+var stagedMP3 = regexp.MustCompile(`^syncpod\.mp3\.[A-Z2-7]{26}\.tmp$`)
+
 var tempPath = regexp.MustCompile("^" + syncpodDir + `/(` +
 	`syncpod\.(mp3|wav|cache)|` +
 	`iTunesDB|ArtworkDB|iTunesPrefs(\.plist)?|` +
@@ -39,7 +42,15 @@ func (s *musicStore) CleanTemps() error {
 	removed := false
 	for _, entry := range entries {
 		path := syncpodDir + "/" + entry.Name()
-		if !entry.Type().IsRegular() || !tempPath.MatchString(path) {
+		if entry.IsDir() && stagingDir.MatchString(entry.Name()) {
+			empty, err := s.cleanSongDir(path)
+			if err != nil {
+				result = errors.Join(result, err)
+			}
+			if !empty {
+				continue
+			}
+		} else if !entry.Type().IsRegular() || !tempPath.MatchString(path) {
 			continue
 		}
 		if err := s.dir.Remove(path); err != nil {
@@ -52,4 +63,22 @@ func (s *musicStore) CleanTemps() error {
 		result = errors.Join(result, syncDir(s.dir, syncpodDir))
 	}
 	return result
+}
+
+func (s *musicStore) cleanSongDir(path string) (bool, error) {
+	entries, err := fs.ReadDir(s.dir.FS(), path)
+	if err != nil {
+		return false, err
+	}
+	empty := true
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !stagedMP3.MatchString(entry.Name()) {
+			empty = false
+			continue
+		}
+		if err := s.dir.Remove(path + "/" + entry.Name()); err != nil {
+			return false, err
+		}
+	}
+	return empty, nil
 }

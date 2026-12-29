@@ -54,3 +54,5 @@ func mountString(raw []int8) string {
 	}
 	return s.String()
 }
+
+func publishSong(dir *os.Root, staged, target string) error { return publishNew(dir, staged, target) }
