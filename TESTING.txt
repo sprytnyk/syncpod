@@ -54,6 +54,9 @@ The first clear removed 9,255 tracks (72.28 GB). I cleared the two test
 tracks and reconnected the iPod. The library and Music directory were
 both empty.
 
+I also synced music to the Video with its data partition formatted as
+journaled HFS+.
+
 iPod Shuffle 4G
 
 I synced a test track with VoiceOver on. Piper 1.9.2 generated the

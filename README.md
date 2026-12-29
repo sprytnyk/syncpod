@@ -60,10 +60,11 @@ Syncpod needs an existing, uncompressed and unprotected `iTunesDB`.
 | Untested | Video 5G, Mini 1G/2G, Nano 1G/2G, Shuffle 3G |
 | Unsupported | Nano 3G/4G/5G, Classic 6G/7G, Shuffle 1G/2G |
 
-I tested both iPods on macOS with FAT32. I haven't tested syncpod on Windows.
+On macOS, I synced music to both iPods on FAT32 and to the Video 5.5G
+on journaled HFS+. I haven't tested syncpod on Windows.
 
-When I restored my Video 5.5G, macOS formatted the data partition as
-journaled HFS+. Linux mounted it read-only. I could sync after
+Linux mounted the Video's journaled HFS+ partition read-only. I could
+sync on Linux after
 [converting it to FAT32](docs/fat32.md). **Conversion erases the data volume.**
 
 ## Settings
