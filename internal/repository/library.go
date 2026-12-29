@@ -80,9 +80,17 @@ func openLibrary(source, dir *os.Root, metadata, sd []byte) (*itunesLibrary, err
 			return nil, err
 		}
 	}
+	supportsArtwork := lib.db.VideoLayout()
+	if !supportsArtwork && lib.shuffle == nil {
+		supportsArtwork = checkPath(dir, artworkDir, fs.ModeDir) == nil && checkPath(dir, artworkPath, 0) == nil
+	}
 	tracks := make([]music.Track, len(lib.db.Tracks))
 	for i, t := range lib.db.Tracks {
-		tracks[i] = music.Track{Tags: t.Tags, Path: trackPath(t)}
+		tracks[i] = music.Track{
+			Tags:           t.Tags,
+			Path:           trackPath(t),
+			MissingArtwork: supportsArtwork && lib.db.MissingArtwork(i),
+		}
 	}
 	lib.musicStore = &musicStore{source: source, dir: dir, tracks: tracks, cache: loadCache(dir, lib.original)}
 	return lib, nil
@@ -129,7 +137,8 @@ func trackPath(t itunesdb.Track) string {
 }
 
 type installation struct {
-	lib *itunesLibrary
+	artwork *artworkUpdate
+	lib     *itunesLibrary
 	*musicTransfer
 	databaseUpdate
 }
@@ -157,7 +166,9 @@ func (l *itunesLibrary) newInstallation(songs []service.Song) (*installation, er
 		added[i] = itunesdb.Track{Tags: t.Tags, Path: ":" + strings.ReplaceAll(t.Path, "/", ":")}
 	}
 	var updated, playback []byte
-	if l.shuffle != nil {
+	if len(added) == 0 {
+		updated = bytes.Clone(l.original)
+	} else if l.shuffle != nil {
 		updated, playback, err = l.shuffle.Update(added)
 	} else {
 		updated, err = l.db.Update(added)
@@ -172,7 +183,7 @@ func (l *itunesLibrary) newInstallation(songs []service.Song) (*installation, er
 	}, nil
 }
 
-func (l *itunesLibrary) Prepare(songs []service.Song) (service.Batch, error) {
+func (l *itunesLibrary) Prepare(songs []service.Song, repairs map[string]service.Song) (service.Batch, error) {
 	p, err := l.newInstallation(songs)
 	if err != nil {
 		return service.Batch{}, err
@@ -182,6 +193,9 @@ func (l *itunesLibrary) Prepare(songs []service.Song) (service.Batch, error) {
 		return service.Batch{}, err
 	}
 	batch.Required += uint64(len(p.original) + len(p.updated) + len(p.playback) + len(p.newPlayback))
+	if err := p.planArtwork(repairs, &batch); err != nil {
+		return service.Batch{}, err
+	}
 	batch.Install = p.install
 	return batch, nil
 }
@@ -198,12 +212,12 @@ func (p *installation) install(ctx context.Context, verify bool, progress servic
 	if err != nil {
 		return backup, err
 	}
-	created, err := p.transfer(ctx, verify, progress)
-	if err == nil {
-		err = progress(service.UpdatingDatabase, 0)
+	var created []createdFile
+	if len(p.targets) > 0 {
+		created, err = p.transfer(ctx, verify, progress)
 	}
 	if err == nil {
-		err = p.publish(ctx, backup, p.reused)
+		err = p.updateDatabases(ctx, backup, progress)
 	}
 	if err != nil {
 		if len(created) != 0 && p.verifyOriginal() == nil {
@@ -214,7 +228,19 @@ func (p *installation) install(ctx context.Context, verify bool, progress servic
 		return backup, err
 	}
 	p.cache.database = p.updated
+	p.cache.dirty = true
 	return filepath.Join(dir.Name(), backup), nil
+}
+
+func (p *installation) updateDatabases(ctx context.Context, backup string, progress service.Progress) error {
+	if p.artwork != nil {
+		if err := p.artwork.install(ctx, p.source, p.dir, progress); err != nil {
+			return err
+		}
+	} else if err := progress(service.UpdatingDatabase, 0); err != nil {
+		return err
+	}
+	return p.publish(ctx, backup, p.reused)
 }
 
 func (l *itunesLibrary) updateSettings(ctx context.Context, updated, playback []byte) (string, error) {

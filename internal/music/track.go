@@ -13,6 +13,7 @@ type Tags struct {
 }
 
 type Track struct {
-	Path string
+	Path           string
+	MissingArtwork bool
 	Tags
 }

@@ -186,6 +186,14 @@ func (r *reporter) SavingCache() {
 	fmt.Fprintln(r.out, "Saving track cache...")
 }
 
+func (r *reporter) Artwork(done, total int) error {
+	if r.dryRun {
+		_, err := fmt.Fprintln(r.out, "Would write", quantity(total, "album cover")+".")
+		return err
+	}
+	return r.countProgress("Writing album covers", done, total)
+}
+
 func (r *reporter) VoiceOver(count int) {
 	fmt.Fprintf(r.out, "Generating VoiceOver announcements (%d)...\n", count)
 }

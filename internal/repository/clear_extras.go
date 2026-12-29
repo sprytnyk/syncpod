@@ -13,10 +13,9 @@ import (
 )
 
 const (
-	artworkPath = "iPod_Control/Artwork/ArtworkDB"
-	voicePath   = speakableDir + "/VoiceOverDB"
-	countsPath  = itunesDir + "/Play Counts"
-	statsPath   = itunesDir + "/iTunesStats"
+	voicePath  = speakableDir + "/VoiceOverDB"
+	countsPath = itunesDir + "/Play Counts"
+	statsPath  = itunesDir + "/iTunesStats"
 )
 
 func (c *cleanup) extra(name string, transform func([]byte) ([]byte, error)) error {

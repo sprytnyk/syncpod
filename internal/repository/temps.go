@@ -9,7 +9,7 @@ import (
 
 var tempPath = regexp.MustCompile("^" + syncpodDir + `/(` +
 	`syncpod\.(mp3|wav|cache)|` +
-	`iTunesDB|iTunesPrefs(\.plist)?|` +
+	`iTunesDB|ArtworkDB|iTunesPrefs(\.plist)?|` +
 	`clear\.pending|` +
 	`(iTunesDB|iTunesSD|iTunesPrefs(\.plist)?|ArtworkDB|VoiceOverDB|Play Counts|iTunesStats)\.[0-9a-f]{16}\.bak|` +
 	`iTunesSD\.[0-9a-f]{64}\.[0-9a-f]{64}` +

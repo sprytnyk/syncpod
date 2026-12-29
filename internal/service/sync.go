@@ -38,6 +38,8 @@ type Request struct {
 
 type Song struct {
 	Source        string
+	CoverSize     int
+	CoverDigest   [sha256.Size]byte
 	Digest, Audio [sha256.Size]byte
 	music.Tags
 }
@@ -57,6 +59,7 @@ const (
 	Finalizing
 	SyncingDirectories
 	UpdatingDatabase
+	WritingArtwork
 )
 
 type Progress func(Action, int) error
@@ -71,6 +74,7 @@ type TransferProgress struct {
 
 type Batch struct {
 	Transfers      []Transfer
+	Covers         int
 	Required, Free uint64
 	Install        func(ctx context.Context, verify bool, progress Progress) (string, error)
 }
@@ -91,7 +95,7 @@ type Backend interface {
 	ReadTrack(music.Track) (*Song, error)
 	Recover(context.Context, bool) (string, error)
 	CleanTemps() error
-	Prepare([]Song) (Batch, error)
+	Prepare([]Song, map[string]Song) (Batch, error)
 	PrepareVoiceOver(context.Context, string) (VoiceOverPlan, error)
 	PrepareClear(context.Context) (ClearPlan, error)
 	CacheChanged() bool
@@ -113,6 +117,7 @@ type Reporter interface {
 	Backup(path string)
 	Restored(path string)
 	SavingCache()
+	Artwork(done, total int) error
 	VoiceOver(count int)
 	Warning(error)
 	Summary(added, skipped, failed int)
@@ -162,8 +167,8 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 		}
 	}
 	added := len(result.songs)
-	if added > 0 {
-		if err := addSongs(ctx, repo, req, result.songs, report); err != nil {
+	if added > 0 || len(result.repairs) > 0 {
+		if err := addSongs(ctx, repo, req, result, report); err != nil {
 			report.Summary(0, result.skipped, result.failed+added)
 			return err
 		}
@@ -184,8 +189,8 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 	return ctx.Err()
 }
 
-func addSongs(ctx context.Context, repo Repository, req Request, songs []Song, report Reporter) error {
-	batch, err := repo.Prepare(songs)
+func addSongs(ctx context.Context, repo Repository, req Request, result scanResult, report Reporter) error {
+	batch, err := repo.Prepare(result.songs, result.repairs)
 	if err != nil {
 		return err
 	}
@@ -194,6 +199,11 @@ func addSongs(ctx context.Context, repo Repository, req Request, songs []Song, r
 		return errors.New("insufficient space with a 256 MiB reserve")
 	}
 	if req.DryRun {
+		if batch.Covers > 0 {
+			if err := report.Artwork(0, batch.Covers); err != nil {
+				return err
+			}
+		}
 		for _, t := range batch.Transfers {
 			report.Preview(t)
 		}
@@ -212,6 +222,8 @@ func (b Batch) progress(report Reporter) Progress {
 	var bytes uint64
 	return func(action Action, done int) error {
 		switch action {
+		case WritingArtwork:
+			return report.Artwork(done, b.Covers)
 		case Finalizing:
 			return report.FinalizeProgress(done, len(b.Transfers))
 		case SyncingDirectories:

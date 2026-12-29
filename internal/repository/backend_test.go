@@ -53,7 +53,7 @@ func (b *testBackend) PrepareClear(context.Context) (service.ClearPlan, error) {
 	panic("unexpected clear")
 }
 
-func (b *testBackend) Prepare(songs []service.Song) (service.Batch, error) {
+func (b *testBackend) Prepare(songs []service.Song, _ map[string]service.Song) (service.Batch, error) {
 	p, err := b.planTransfer(songs)
 	if err != nil {
 		return service.Batch{}, err

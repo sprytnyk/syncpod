@@ -91,7 +91,7 @@ func (c *candidate) load(repo Repository) error {
 	return nil
 }
 
-func (seen trackIndex) duplicate(s Song) (bool, error) {
+func (seen trackIndex) duplicate(s Song) (*candidate, error) {
 	var missing error
 	for _, c := range seen.byName[matchKey(s.Tags)] {
 		if err := c.load(seen.repo); err != nil {
@@ -99,24 +99,25 @@ func (seen trackIndex) duplicate(s Song) (bool, error) {
 			continue
 		}
 		if c.file.Audio == s.Audio {
-			return true, missing
+			return c, missing
 		}
 	}
 	for _, c := range seen.bySize[s.Size] {
 		if c.load(seen.repo) == nil && c.file.Digest == s.Digest {
-			return true, missing
+			return c, missing
 		}
 	}
-	return false, missing
+	return nil, missing
 }
 
 type scanResult struct {
 	songs           []Song
+	repairs         map[string]Song
 	skipped, failed int
 }
 
 func scan(ctx context.Context, repo Repository, report Reporter) (scanResult, error) {
-	var result scanResult
+	result := scanResult{repairs: make(map[string]Song)}
 	seen := trackIndex{
 		bySize: make(map[int][]*candidate),
 		byName: make(map[duplicateKey][]*candidate),
@@ -143,12 +144,16 @@ func scan(ctx context.Context, repo Repository, report Reporter) (scanResult, er
 			return result, err
 		}
 		s, err := repo.ReadSource(path)
-		var duplicate bool
+		var duplicate *candidate
 		if err == nil {
 			duplicate, err = seen.duplicate(s)
 		}
 		switch {
-		case duplicate:
+		case duplicate != nil:
+			if duplicate.track.MissingArtwork && s.CoverSize > 0 && duplicate.file.Digest == s.Digest {
+				result.repairs[duplicate.track.Path] = s
+				duplicate.track.MissingArtwork = false
+			}
 			if err != nil {
 				report.Warning(err)
 			}

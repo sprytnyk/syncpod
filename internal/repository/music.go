@@ -74,7 +74,7 @@ func syncsafe(b []byte) int {
 	return int(b[0])<<21 | int(b[1])<<14 | int(b[2])<<7 | int(b[3])
 }
 
-func readID3(m *music.Tags, b []byte, version, flags byte) {
+func readID3(m *music.Tags, b []byte, version, flags byte) (cover []byte) {
 	if flags&0x40 != 0 && len(b) >= 4 {
 		n := syncsafe(b)
 		if version == 3 {
@@ -94,8 +94,15 @@ func readID3(m *music.Tags, b []byte, version, flags byte) {
 		if size > len(b)-10 {
 			return
 		}
+		format := b[9]
 		data := b[10 : 10+size]
 		b = b[10+size:]
+		if id == "APIC" && format == 0 {
+			if pic, front := attachedPicture(data); len(pic) > 0 && (front || cover == nil) {
+				cover = pic
+			}
+			continue
+		}
 		if id[0] != 'T' || size > 65536 {
 			continue
 		}
@@ -120,32 +127,32 @@ func readID3(m *music.Tags, b []byte, version, flags byte) {
 			m.Year = number(value)
 		}
 	}
+	return cover
 }
 
-func readTags(tags *music.Tags, reader *bufio.Reader) error {
+func readTags(tags *music.Tags, reader *bufio.Reader) ([]byte, error) {
 	header, err := reader.Peek(10)
 	if err != nil {
-		return errors.New("missing MP3 header")
+		return nil, errors.New("missing MP3 header")
 	}
 	if string(header[:3]) != "ID3" {
-		return nil
+		return nil, nil
 	}
 	size := syncsafe(header[6:10])
 	if size > tags.Size-10 {
-		return errors.New("truncated ID3")
+		return nil, errors.New("truncated ID3")
 	}
 	version, flags := header[3], header[5]
 	reader.Discard(10)
 	if version != 3 && version != 4 {
 		_, err := reader.Discard(size)
-		return err
+		return nil, err
 	}
 	tag := make([]byte, size)
 	if _, err := io.ReadFull(reader, tag); err != nil {
-		return err
+		return nil, err
 	}
-	readID3(tags, tag, version, flags)
-	return nil
+	return readID3(tags, tag, version, flags), nil
 }
 
 func readAudio(s *service.Song, reader *bufio.Reader) error {
@@ -239,8 +246,13 @@ func metadata(dir *os.Root, name string) (service.Song, error) {
 		artist = "Unknown Artist"
 	}
 	s.Artist, s.Title, s.Album = artist, title, "Unknown Album"
-	if err := readTags(&s.Tags, reader); err != nil {
+	cover, err := readTags(&s.Tags, reader)
+	if err != nil {
 		return s, err
+	}
+	if len(cover) > 0 {
+		s.CoverDigest = sha256.Sum256(cover)
+		s.CoverSize = len(cover)
 	}
 	if !utf8.ValidString(s.Title + s.Artist) {
 		return s, errors.New("invalid text encoding")

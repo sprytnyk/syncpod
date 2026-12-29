@@ -169,7 +169,7 @@ func TestShuffleInterruptedUpdate(t *testing.T) {
 	must(t, err)
 	song, err := metadata(source, "Artist - Пісня.mp3")
 	must(t, err)
-	batch, err := backend.Prepare([]service.Song{song})
+	batch, err := backend.Prepare([]service.Song{song}, nil)
 	must(t, err)
 	_, err = batch.Install(t.Context(), true, func(action service.Action, done int) error {
 		if action == service.Verified {
