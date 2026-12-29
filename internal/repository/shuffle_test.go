@@ -117,6 +117,22 @@ func TestShuffleSync(t *testing.T) {
 	}
 }
 
+func TestShuffleClearPreservesPlaybackHeaders(t *testing.T) {
+	db, sd := readPair(t, newShuffle(t))
+	sd[76], sd[96], sd[172] = 11, 22, 33
+	empty, err := itunesdb.ParseShuffle(db, sd)
+	must(t, err)
+	db, playback, err := empty.Update([]itunesdb.Track{{Path: ":iPod_Control:Music:F00:A.MP3"}})
+	must(t, err)
+	full, err := itunesdb.ParseShuffle(db, playback)
+	must(t, err)
+	_, cleared, err := full.Clear()
+	must(t, err)
+	if !bytes.Equal(cleared, sd) {
+		t.Fatal("adding then clearing a track changed the empty playback database")
+	}
+}
+
 func TestShuffleTempCleanup(t *testing.T) {
 	source, err := os.OpenRoot(t.TempDir())
 	must(t, err)

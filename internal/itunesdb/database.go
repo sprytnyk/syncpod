@@ -11,6 +11,7 @@ import (
 type section struct {
 	raw, list record
 	items     []record
+	master    playlist
 }
 
 func (s *section) render() record {
@@ -128,15 +129,12 @@ func parseDatabase(data []byte, shuffle bool) (*Database, error) {
 }
 
 func (db *Database) readLayout() error {
-	for _, kind := range []int{2, 3} {
-		s := db.sections[kind]
-		if s == nil {
-			continue
-		}
+	for kind, s := range db.playlistSections {
 		p, err := db.master(s)
 		if err != nil {
 			return err
 		}
+		s.master = p
 		extended := db.shuffle || p.hasVideoIndex()
 		if kind == 2 {
 			db.extended = extended
@@ -240,17 +238,13 @@ func (original *Database) Update(newTracks []Track) ([]byte, error) {
 	}
 	tracks := slices.Concat(db.Tracks, added)
 	entries := playlistEntries(db.sections[1].items[len(db.Tracks):], db.extended)
-	for _, kind := range []int{2, 3} {
-		s := db.sections[kind]
-		if s == nil {
-			continue
-		}
-		p, err := db.master(s)
-		if err != nil {
-			return nil, err
-		}
-		p.extend(s, tracks, entries, db.extended)
+	for _, s := range db.playlistSections {
+		s.extendMaster(tracks, entries, db.extended)
 	}
+	return original.renderUpdate(db, tracks)
+}
+
+func (original *Database) renderUpdate(db *Database, tracks []Track) ([]byte, error) {
 	out, err := db.render()
 	if err != nil {
 		return nil, err
@@ -292,17 +286,9 @@ func (original *Database) verify(out []byte, tracks []Track) error {
 			return errors.New("new track is not marked as MP3 music")
 		}
 	}
-	for _, kind := range []int{2, 3} {
-		s := check.sections[kind]
-		if s == nil {
-			continue
-		}
-		p, err := check.master(s)
-		if err != nil {
-			return err
-		}
+	for _, s := range check.playlistSections {
 		for i := firstNew; i < len(tracks); i++ {
-			if p.entries[i].num(24) != tracks[i].id {
+			if s.master.entries[i].num(24) != tracks[i].id {
 				return errors.New("master playlist verification failed")
 			}
 		}

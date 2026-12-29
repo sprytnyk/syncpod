@@ -36,12 +36,8 @@ func loadShuffle(dir *os.Root) ([]byte, []byte, error) {
 }
 
 func readRegular(dir *os.Root, path string) ([]byte, error) {
-	info, err := dir.Lstat(path)
-	if err != nil {
+	if err := checkPath(dir, path, 0); err != nil {
 		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("unexpected file or symlink at %s", path)
 	}
 	return dir.ReadFile(path)
 }
@@ -51,10 +47,7 @@ func playbackTempPrefix(old []byte) string {
 }
 
 func playbackTempBase(old, metadata, updated []byte) string {
-	h := sha256.New()
-	h.Write(metadata)
-	h.Write(updated)
-	return playbackTempPrefix(old) + fmt.Sprintf("%x", h.Sum(nil))
+	return playbackTempPrefix(old) + fmt.Sprintf("%x", checksum(metadata, updated))
 }
 
 func findPlayback(dir *os.Root, metadata, old []byte) (string, []byte, error) {

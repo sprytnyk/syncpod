@@ -16,12 +16,16 @@ import (
 	"syncpod/internal/itunesdb"
 )
 
-func backupSuffix(files ...[]byte) string {
+func checksum(files ...[]byte) []byte {
 	h := sha256.New()
 	for _, data := range files {
 		h.Write(data)
 	}
-	return fmt.Sprintf(".%x.bak", h.Sum(nil)[:8])
+	return h.Sum(nil)
+}
+
+func backupSuffix(files ...[]byte) string {
+	return fmt.Sprintf(".%x.bak", checksum(files...)[:8])
 }
 
 func validBackupSuffix(s string) bool {
@@ -40,25 +44,22 @@ func backupPaths(metadata, playback []byte) (string, string) {
 	return databaseBase + suffix, playbackBase + suffix
 }
 
-func backupComplete(dir *os.Root, path string, original []byte) (bool, error) {
-	info, err := dir.Lstat(path)
+func backupComplete(dir *os.Root, name string, original []byte) (bool, error) {
+	info, err := dir.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	if !info.Mode().IsRegular() || info.Size() > int64(len(original)) {
-		return false, fmt.Errorf("unexpected file at %s", path)
+	size := info.Size()
+	if !info.Mode().IsRegular() || size < 0 || size > int64(len(original)) {
+		return false, fmt.Errorf("unexpected file at %s", name)
 	}
-	data, err := dir.ReadFile(path)
-	if err != nil {
+	if err := verifyContents(dir, name, original[:size]); err != nil {
 		return false, err
 	}
-	if int64(len(data)) != info.Size() || !bytes.HasPrefix(original, data) {
-		return false, fmt.Errorf("contents changed at %s", path)
-	}
-	return len(data) == len(original), nil
+	return size == int64(len(original)), nil
 }
 
 func backupDatabase(dir *os.Root, original, playback []byte) (string, error) {
@@ -78,12 +79,8 @@ func backupDatabase(dir *os.Root, original, playback []byte) (string, error) {
 }
 
 func backupFile(dir *os.Root, name string, original []byte) error {
-	complete, err := backupComplete(dir, name, original)
-	if err != nil {
+	if complete, err := backupComplete(dir, name, original); err != nil || complete {
 		return err
-	}
-	if complete {
-		return nil
 	}
 	if err := writeBackup(dir, name, original); err != nil {
 		return err
@@ -99,8 +96,7 @@ func writeBackup(dir *os.Root, name string, original []byte) error {
 	if err := verifyFile(dir, staged.path, original); err != nil {
 		return errors.Join(err, staged.remove(dir))
 	}
-	complete, err := backupComplete(dir, name, original)
-	if err != nil || complete {
+	if complete, err := backupComplete(dir, name, original); err != nil || complete {
 		return errors.Join(err, staged.remove(dir))
 	}
 	if err := dir.Rename(staged.path, name); err != nil {

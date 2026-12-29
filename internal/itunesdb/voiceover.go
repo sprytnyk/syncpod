@@ -27,11 +27,7 @@ func (s *Shuffle) VoiceOverPlaylists() (map[uint64]string, error) {
 		}
 	}
 	names := make(map[uint64]string)
-	for _, kind := range []int{2, 3} {
-		section := s.sections[kind]
-		if section == nil {
-			continue
-		}
+	for _, section := range s.playlistSections {
 		for _, r := range section.items {
 			id := le.Uint64(r[28:])
 			if r[20] == 1 || !regular[id] {

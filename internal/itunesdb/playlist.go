@@ -28,6 +28,14 @@ func readPlaylist(r record) (playlist, error) {
 	return playlist{props: props, entries: entries}, nil
 }
 
+func (db *Database) playlistSections(yield func(int, *section) bool) {
+	for _, kind := range []int{2, 3} {
+		if s := db.sections[kind]; s != nil && !yield(kind, s) {
+			return
+		}
+	}
+}
+
 func (db *Database) CheckPlaylistReferences() error {
 	missing, err := db.missingPlaylistIDs()
 	if err != nil {
@@ -41,11 +49,7 @@ func (db *Database) CheckPlaylistReferences() error {
 
 func (db *Database) missingPlaylistIDs() (map[int]bool, error) {
 	missing := make(map[int]bool)
-	for _, kind := range []int{2, 3} {
-		s := db.sections[kind]
-		if s == nil {
-			continue
-		}
+	for _, s := range db.playlistSections {
 		for _, r := range s.items {
 			if r[20] == 1 {
 				continue
@@ -189,17 +193,15 @@ func sortIndex(tracks []Track, kind int, original, previousGroups record) (recor
 	}
 	type span struct{ start, count int }
 	groups := make(map[rune]span)
-	if previousGroups != nil {
-		for i := 40; i < len(previousGroups); i += 12 {
-			start := previousGroups.num(i + 4)
-			n := previousGroups.num(i + 8)
-			initial := rune(previousGroups.num(i))
-			if n > groups[initial].count {
-				groups[initial] = span{start, n}
-			}
-			for j := start; j < start+n; j++ {
-				initials[original.num(72+4*j)] = initial
-			}
+	for i := 40; i < len(previousGroups); i += 12 {
+		start := previousGroups.num(i + 4)
+		n := previousGroups.num(i + 8)
+		initial := rune(previousGroups.num(i))
+		if n > groups[initial].count {
+			groups[initial] = span{start, n}
+		}
+		for j := start; j < start+n; j++ {
+			initials[original.num(72+4*j)] = initial
 		}
 	}
 	compare := func(i, j int) int {
@@ -294,7 +296,8 @@ func playlistEntries(tracks []record, extended bool) []record {
 	return entries
 }
 
-func (p playlist) extend(s *section, tracks []Track, added []record, extended bool) {
+func (s *section) extendMaster(tracks []Track, added []record, extended bool) {
+	p := s.master
 	r := slices.Clone(s.items[p.index].header())
 	r.put(16, len(tracks))
 	count := len(p.props)

@@ -276,6 +276,10 @@ func verifyFile(dir *os.Root, name string, expected []byte) error {
 	if !info.Mode().IsRegular() || info.Size() != int64(len(expected)) {
 		return fmt.Errorf("unexpected file at %s", name)
 	}
+	return verifyContents(dir, name, expected)
+}
+
+func verifyContents(dir *os.Root, name string, expected []byte) error {
 	data, err := dir.ReadFile(name)
 	if err != nil {
 		return err

@@ -18,10 +18,7 @@ func (original *Database) Clear() ([]byte, error) {
 		case 1, 4, 8:
 			s.items = nil
 		case 2, 3:
-			p, err := db.master(s)
-			if err != nil {
-				return nil, err
-			}
+			p := s.master
 			r := slices.Clone(s.items[p.index].header())
 			r.put(16, 0)
 			r.put(12, 0)
@@ -100,29 +97,7 @@ func (s *Shuffle) Clear() ([]byte, []byte, error) {
 	if old.num(36) == 0 {
 		return metadata, slices.Clone(old), nil
 	}
-	lists := old[old.num(40):]
-	sd := slices.Clone(old[:trackTable])
-	sd.put(12, 0)
-	sd.put(16, 1)
-	sd.put(32, 0)
-	sd.put(40, trackTable)
-	sd.put(68, trackTable-sdHeader)
-	sd.put(72, 0)
-	sd = append(sd, lists[:listTable+4]...)
-	sd.put(trackTable+4, listTable+4)
-	sd.put(trackTable+8, 1)
-	sd.put(trackTable+listTable, len(sd))
-	for i := range lists.num(8) {
-		list := old[lists.num(listTable+4*i):]
-		if list.num(24) == 1 {
-			master := slices.Clone(list[:listHeader])
-			master.put(4, listHeader)
-			master.put(8, 0)
-			master.put(12, 0)
-			sd = append(sd, master...)
-			break
-		}
-	}
+	sd := emptyPlayback(old)
 	if _, err := ParseShuffle(metadata, sd); err != nil {
 		return nil, nil, err
 	}

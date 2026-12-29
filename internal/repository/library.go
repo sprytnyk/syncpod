@@ -95,21 +95,27 @@ func load(dir *os.Root) ([]byte, error) {
 	return dir.ReadFile(databasePath)
 }
 
+func checkPath(dir *os.Root, name string, kind fs.FileMode) error {
+	info, err := dir.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if info.Mode().Type() != kind {
+		return fmt.Errorf("unexpected file or symlink at %s", name)
+	}
+	return nil
+}
+
 func checkLibraryPaths(dir *os.Root) error {
-	for _, path := range []string{"iPod_Control", musicDir, itunesDir, databasePath} {
-		info, err := dir.Lstat(path)
-		if err != nil {
+	for _, path := range []string{"iPod_Control", musicDir, itunesDir} {
+		if err := checkPath(dir, path, fs.ModeDir); err != nil {
 			return err
 		}
-		valid := info.IsDir()
-		if path == databasePath {
-			valid = info.Mode().IsRegular()
-		}
-		if !valid {
-			return fmt.Errorf("unexpected file or symlink at %s", path)
-		}
 	}
-	if err := checkSyncpodDir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := checkPath(dir, databasePath, 0); err != nil {
+		return err
+	}
+	if err := checkPath(dir, syncpodDir, fs.ModeDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if _, err := dir.Lstat(itunesDir + "/iTunesCDB"); !errors.Is(err, fs.ErrNotExist) {

@@ -29,13 +29,6 @@ type trackCache struct {
 	dirty    bool
 }
 
-func (c *trackCache) checksum(data []byte) []byte {
-	h := sha256.New()
-	h.Write(c.database)
-	h.Write(data)
-	return h.Sum(nil)
-}
-
 func loadCache(dir *os.Root, database []byte) *trackCache {
 	c := &trackCache{files: make(map[string]cachedTrack), database: database}
 	info, err := dir.Lstat(cachePath)
@@ -54,8 +47,8 @@ func loadCache(dir *os.Root, database []byte) *trackCache {
 	if len(data) < sha256.Size {
 		return c
 	}
-	checksum, body := data[:sha256.Size], data[sha256.Size:]
-	if !bytes.Equal(checksum, c.checksum(body)) {
+	stored, body := data[:sha256.Size], data[sha256.Size:]
+	if !bytes.Equal(stored, checksum(c.database, body)) {
 		return c
 	}
 	var files map[string]cachedTrack
@@ -97,7 +90,7 @@ func (c *trackCache) save(dir *os.Root) error {
 	if err != nil {
 		return err
 	}
-	data := append([]byte(cacheHeader), c.checksum(body)...)
+	data := append([]byte(cacheHeader), checksum(c.database, body)...)
 	data = append(data, body...)
 	if len(data) > cacheLimit {
 		return errors.New("track cache too large")

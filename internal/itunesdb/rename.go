@@ -24,16 +24,8 @@ func (p playlist) title() (string, error) {
 
 func (db *Database) DeviceName() (string, error) {
 	var name string
-	for _, kind := range []int{2, 3} {
-		s := db.sections[kind]
-		if s == nil {
-			continue
-		}
-		p, err := db.master(s)
-		if err != nil {
-			return "", err
-		}
-		text, err := p.title()
+	for kind, s := range db.playlistSections {
+		text, err := s.master.title()
 		if err != nil {
 			return "", err
 		}
@@ -48,15 +40,8 @@ func (db *Database) DeviceName() (string, error) {
 func (original *Database) Rename(name string) ([]byte, error) {
 	db := original.clone()
 	title := textRecord(1, name)
-	for _, kind := range []int{2, 3} {
-		s := db.sections[kind]
-		if s == nil {
-			continue
-		}
-		p, err := db.master(s)
-		if err != nil {
-			return nil, err
-		}
+	for _, s := range db.playlistSections {
+		p := s.master
 		if _, err := p.title(); err != nil {
 			return nil, err
 		}
@@ -72,12 +57,5 @@ func (original *Database) Rename(name string) ([]byte, error) {
 		}
 		s.items[p.index] = r.complete()
 	}
-	out, err := db.render()
-	if err != nil {
-		return nil, err
-	}
-	if err := original.verify(out, original.Tracks); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return original.renderUpdate(db, original.Tracks)
 }

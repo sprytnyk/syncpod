@@ -2,7 +2,6 @@ package repository
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"regexp"
@@ -16,19 +15,8 @@ var tempPath = regexp.MustCompile("^" + syncpodDir + `/(` +
 	`iTunesSD\.[0-9a-f]{64}\.[0-9a-f]{64}` +
 	`)\.[A-Z2-7]{26}\.tmp$`)
 
-func checkSyncpodDir(dir *os.Root) error {
-	info, err := dir.Lstat(syncpodDir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("unexpected file or symlink at %s", syncpodDir)
-	}
-	return nil
-}
-
 func ensureSyncpodDir(dir *os.Root) error {
-	if err := checkSyncpodDir(dir); !errors.Is(err, fs.ErrNotExist) {
+	if err := checkPath(dir, syncpodDir, fs.ModeDir); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := dir.Mkdir(syncpodDir, 0700); err != nil {
@@ -38,7 +26,7 @@ func ensureSyncpodDir(dir *os.Root) error {
 }
 
 func (s *musicStore) CleanTemps() error {
-	if err := checkSyncpodDir(s.dir); errors.Is(err, fs.ErrNotExist) {
+	if err := checkPath(s.dir, syncpodDir, fs.ModeDir); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return err

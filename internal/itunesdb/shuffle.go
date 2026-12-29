@@ -145,29 +145,46 @@ func (s *Shuffle) Update(added []Track) ([]byte, []byte, error) {
 	return metadata, sd, nil
 }
 
-func initializePlayback(empty record) record {
-	master := trackTable + listTable + 4
+func emptyPlayback(old record) record {
+	lists := old[old.num(40):]
+	const master = trackTable + listTable + 4
 	sd := make(record, master+listHeader)
-	copy(sd, empty[:sdHeader])
+	if old.num(36) == 0 {
+		copy(sd, old[:sdHeader])
+		copy(sd[sdHeader:], "hths")
+		copy(sd[master:], "lphs")
+		sd.put(master+24, 1)
+	} else {
+		copy(sd, old[:trackTable])
+		for i := range lists.num(8) {
+			list := old[lists.num(listTable+4*i):]
+			if list.num(24) == 1 {
+				copy(sd[master:], list[:listHeader])
+				break
+			}
+		}
+	}
+	sd.put(12, 0)
 	sd.put(16, 1)
+	sd.put(32, 0)
 	sd.put(36, sdHeader)
 	sd.put(40, trackTable)
-	copy(sd[sdHeader:], "hths")
 	sd.put(sdHeader+4, trackTable-sdHeader)
-	copy(sd[trackTable:], empty[sdHeader:])
+	sd.put(sdHeader+8, 0)
+	copy(sd[trackTable:], lists[:listTable])
 	sd.put(trackTable+4, listTable+4)
 	sd.put(trackTable+8, 1)
 	sd.put(trackTable+listTable, master)
-	copy(sd[master:], "lphs")
 	sd.put(master+4, listHeader)
-	sd.put(master+24, 1)
+	sd.put(master+8, 0)
+	sd.put(master+12, 0)
 	return sd
 }
 
 func (s *Shuffle) appendTracks(db *Database) (record, error) {
 	old := s.playback
 	if old.num(36) == 0 {
-		old = initializePlayback(old)
+		old = emptyPlayback(old)
 	}
 	count := len(db.Tracks)
 	if len(old)+(trackSize+8)*(count-len(s.Tracks)) > math.MaxUint32 {

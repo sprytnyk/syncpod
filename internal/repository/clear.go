@@ -184,7 +184,10 @@ func (c *cleanup) removeFile(name string, size int64) error {
 	return nil
 }
 
-func (c *cleanup) checkFile(name string) error {
+func (c *cleanup) checkFile(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	dir := c.lib.dir
 	if err := checkDirs(dir, path.Dir(name)); err != nil {
 		return err
@@ -241,30 +244,31 @@ func (c *cleanup) save() error {
 	return syncDir(dir, syncpodDir)
 }
 
+func (c *cleanup) verifySidecar(name string) error {
+	if err := checkDirs(c.lib.dir, path.Dir(name)); err != nil {
+		return err
+	}
+	return verifyFile(c.lib.dir, name, c.originals[name])
+}
+
 func (c *cleanup) apply(ctx context.Context) (string, error) {
 	dir := c.lib.dir
 	if err := checkDirs(dir, itunesDir); err != nil {
 		return "", err
 	}
-	if err := checkSyncpodDir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := checkPath(dir, syncpodDir, fs.ModeDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
 	if err := c.change.verifyOriginal(); err != nil {
 		return "", err
 	}
 	for _, name := range c.summary.Remove {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		if err := c.checkFile(name); err != nil {
+		if err := c.checkFile(ctx, name); err != nil {
 			return "", err
 		}
 	}
-	for name, original := range c.originals {
-		if err := checkDirs(dir, path.Dir(name)); err != nil {
-			return "", err
-		}
-		if err := verifyFile(dir, name, original); err != nil {
+	for name := range c.originals {
+		if err := c.verifySidecar(name); err != nil {
 			return "", err
 		}
 	}
@@ -305,10 +309,7 @@ func (c *cleanup) replaceDatabases(ctx context.Context) error {
 		}
 	}
 	for name, data := range c.replacements {
-		if err := checkDirs(dir, path.Dir(name)); err != nil {
-			return err
-		}
-		if err := verifyFile(dir, name, c.originals[name]); err != nil {
+		if err := c.verifySidecar(name); err != nil {
 			return err
 		}
 		tmp, err := stageBytes(dir, databaseBase, data)
@@ -335,10 +336,7 @@ func (c *cleanup) deleteFiles(ctx context.Context) error {
 	dir := c.lib.dir
 	dirs := make(map[string]bool)
 	for _, name := range c.summary.Remove {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := c.checkFile(name); err != nil {
+		if err := c.checkFile(ctx, name); err != nil {
 			return err
 		}
 		if err := dir.Remove(name); err != nil {
