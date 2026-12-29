@@ -19,56 +19,80 @@
   <a href="https://codecov.io/gh/sprytnyk/syncpod"><img src="https://codecov.io/gh/sprytnyk/syncpod/branch/main/graph/badge.svg" alt="Linux test coverage"></a>
 </p>
 
-Syncpod is a small Go program that syncs MP3s to an iPod. It reads and
-writes `iTunesDB` directly, without libgpod.
-
-It scans a directory and its subdirectories for MP3s, skips duplicates
-and keeps existing tracks and playlists intact.
+Syncpod copies MP3s from a directory and its subdirectories to your iPod.
+It skips duplicates and keeps existing tracks and playlists.
 
 [Download syncpod](https://github.com/sprytnyk/syncpod/releases/latest) for
 Linux, macOS or Windows.
 
-```text
-Sync MP3s to an iPod.
+## Sync music
 
-Usage:
-  syncpod [options] <source> <ipod-mountpoint>
-
-Options:
-  -n, --dry-run   Preview changes without writing
-      --verify    Read back copied and reused MP3s before updating iTunesDB
-                  Skipped duplicates are not rechecked
-      --verbose   Show detailed output
-  -h, --help      Show help
-  -v, --version   Show version
-```
-
-Mount your iPod and replace `/media/$USER/IPOD` with its mountpoint.
-Preview the changes, then sync.
+Mount your iPod. Replace `IPOD` with its mountpoint, such as
+`"/media/$USER/IPOD"`. Preview with `-n`, then sync.
 
 ```sh
-syncpod -n ~/Music "/media/$USER/IPOD"
-syncpod ~/Music "/media/$USER/IPOD"
+syncpod -n ~/Music IPOD
+syncpod ~/Music IPOD
 ```
 
-Eject the iPod before unplugging it.
+Use `--verbose` to see file paths. With `--verify`, syncpod reads back only
+the MP3s it copied or reused before updating the library.
 
-## iPod compatibility
+Close files on the iPod and run `syncpod eject IPOD` from outside the
+mountpoint. Wait for `iPod ejected.` before unplugging it.
 
-Syncpod needs an existing, unprotected `iTunesDB` (version 48).
-It can't update compressed databases or write either `iTunesSD` format.
+## Compatibility
 
-| iPod | How music syncing works | Syncpod compatibility |
-|---|---|---|
-| Video 5G / 5.5G | Standard `iTunesDB` | Tested on 5.5G only |
-| Mini 1G / 2G | Standard `iTunesDB` | Potentially compatible |
-| Nano 1G / 2G | Standard `iTunesDB` | Potentially compatible |
-| Nano 3G / 4G / 5G | Additional database protection | Unsupported |
-| Classic 6G / 7G | Additional database protection | Unsupported |
-| Shuffle 1G / 2G | Separate `iTunesSD` playback database | Unsupported |
-| Shuffle 3G / 4G | Different `iTunesSD` format | Unsupported |
+Syncpod needs an existing, uncompressed and unprotected `iTunesDB`.
 
-[iPod Video 5.5G sync tests and USB speeds](TESTING.txt)
+| Status | iPod models |
+|---|---|
+| [Tested on Linux](TESTING.txt) | Video 5.5G (MA446FD), Shuffle 4G (A1373) |
+| Untested | Video 5G, Mini 1G/2G, Nano 1G/2G, Shuffle 3G |
+| Unsupported | Nano 3G/4G/5G, Classic 6G/7G, Shuffle 1G/2G |
+
+I haven't tested syncpod on macOS or Windows.
+
+Linux mounted my Video 5.5G read-only until I [converted it to FAT32](docs/fat32.md).
+**Conversion erases the data volume.**
+
+## Settings
+
+Close iTunes. Run `syncpod settings IPOD` to see current values or
+`syncpod settings -h` for all options. Remove `-n` to apply a change.
+
+```sh
+syncpod settings -n name="My iPod" IPOD
+syncpod settings -n music-sync=manual disk-use=on IPOD
+syncpod settings -n voiceover=on IPOD
+```
+
+- Renaming also sets the FAT volume label. Only the label has an 11-character limit.
+- **Automatic sync can remove tracks when you connect to iTunes.**
+- On a Shuffle, [set up VoiceOver](docs/voiceover.md) to hear track and
+  playlist names.
+
+On Linux, renaming and ejecting require `findmnt`, `busctl` and UDisks2.
+Changing the label unmounts the iPod. Reconnect it and check the mountpoint.
+
+## Clear music
+
+**Back up your music first.** Run `syncpod clear -n --verbose IPOD` to review
+the files. To proceed, run `syncpod clear IPOD` and type the name shown.
+
+Syncpod permanently deletes the listed MP3s, regular playlists, play counts,
+indexed album covers and VoiceOver announcements for tracks and playlists.
+It keeps your settings.
+
+## Recovery
+
+Syncpod backs up the database and iTunes preferences in
+`iPod_Control/syncpod/`. These backups can't restore deleted media.
+
+- If a sync stops, preview recovery with `-n`, then sync again. Syncpod
+  restores a damaged database only if it can verify exactly one matching
+  backup and find all its tracks.
+- If `clear` stops, rerun `syncpod clear IPOD` before syncing or renaming.
 
 ## Build
 

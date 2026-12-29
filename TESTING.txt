@@ -1,14 +1,21 @@
-USB sync test, 2026-12-26
-Linux, vfat, iPod Video 5.5G, 128 GB
-Temporary library with 12 synthetic tracks of 8 MiB each, 96 MiB total
+USB tests on Linux
 
-Operation           Total time  Throughput
-------------------  ----------  ----------
-Sync                   14.05 s  6.83 MiB/s
-Sync with --verify     20.67 s  4.64 MiB/s
+I synced music, renamed both iPods and cleared their libraries.
 
-Both modes copied every track byte for byte and skipped them on repeat.
+iPod Video 5.5G (MA446FD), firmware 1.3
+128 GB Kingston Canvas Go! Plus, dual microSD adapter, FAT32
 
-After I changed one byte in a temporary copy, --verify stopped the sync.
-Syncpod removed syncpod.tmp without moving any tracks into Music.
-iTunesDB and its backup matched the original.
+Source tracks          9,257
+Library size        72.31 GB
+Copied                 9,255
+Likely duplicate           1
+Failed                     1
+Copy speed         10.7 MB/s
+Copy time         1h 52m 22s
+
+I repaired and verified the MP3 that failed.
+
+iPod Shuffle 4G (A1373)
+
+The Shuffle played the music and VoiceOver announced the tracks.
+After a second sync, the existing tracks played in the same order.
