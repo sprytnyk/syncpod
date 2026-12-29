@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"unicode"
+
+	"syncpod/internal/service"
 )
 
 type painter bool
@@ -27,27 +29,135 @@ func terminal(w io.Writer) bool {
 }
 
 func colorFor(w io.Writer) painter {
-	if _, off := os.LookupEnv("NO_COLOR"); off {
+	if os.Getenv("NO_COLOR") != "" {
 		return false
 	}
 	return painter(os.Getenv("FORCE_COLOR") != "" || terminal(w) && os.Getenv("TERM") != "dumb")
 }
 
-func usage(p painter) string {
-	return "Sync MP3s to an iPod.\n\n" + p.paint("1;34", "Usage:") + "\n  " +
-		p.paint("1;35", "syncpod") + " " + p.paint("1;36", "[options]") + " " + p.paint("1;33", "<source> <ipod-mountpoint>")
+type command struct {
+	name, arguments           string
+	summary, details, verbose string
 }
 
-func help(out io.Writer) {
+var commands = []command{
+	{
+		name:      "settings",
+		arguments: "[KEY=VALUE ...] IPOD",
+		summary:   "Show or change iPod settings.",
+		verbose:   "show device details, database sizes and backup paths",
+	},
+	{
+		name:      "voiceover",
+		arguments: "--rebuild IPOD",
+		summary:   "Rebuild VoiceOver recordings on a Shuffle.",
+		details:   "This permanently replaces recordings, including Apple's originals.\nPreview with -n first. To enable VoiceOver, run 'syncpod settings voiceover=on IPOD'.",
+		verbose:   "list recording paths",
+	},
+	{
+		name:      "clear",
+		arguments: "IPOD",
+		summary:   "Delete music and regular playlists from the iPod.",
+		details:   "Syncpod also deletes play counts, indexed album covers and VoiceOver\nannouncements for tracks and playlists. It keeps your iPod settings.\n\nDeletion is permanent. A database backup cannot restore media files.",
+		verbose:   "list every file to delete",
+	},
+	{
+		name:      "eject",
+		arguments: "IPOD",
+		summary:   "Eject the iPod.",
+		details:   "Close files on the iPod. Run this command from outside its mountpoint.\nWait for confirmation before unplugging it.",
+		verbose:   "show the iPod mountpoint",
+	},
+}
+
+func usage(p painter, cmd command) string {
+	program := p.paint("1;35", "syncpod")
+	line := func(name, args string) string {
+		if name != "" {
+			name = p.paint("1;32", name) + " "
+		}
+		return program + " " + name + p.paint("1;36", "[options]") + " " + p.paint("1;33", args)
+	}
+	prefix := p.paint("1;34", "usage:") + " "
+	if cmd.name != "" {
+		return prefix + line(cmd.name, cmd.arguments)
+	}
+	return prefix + line("", "SOURCE IPOD") + "\n       " + line("COMMAND", "...")
+}
+
+func help(out io.Writer, cmd command) {
 	p := colorFor(out)
-	fmt.Fprintln(out, usage(p))
-	fmt.Fprintln(out, "\n"+p.paint("1;34", "Options:"))
-	fmt.Fprintln(out, "  "+p.paint("1;36", "-n, --dry-run")+"   Preview changes without writing")
-	fmt.Fprintln(out, "      "+p.paint("1;36", "--verify")+"    Read back copied and reused MP3s before updating iTunesDB")
-	fmt.Fprintln(out, "                  Skipped duplicates are not rechecked")
-	fmt.Fprintln(out, "      "+p.paint("1;36", "--verbose")+"   Show detailed output")
-	fmt.Fprintln(out, "  "+p.paint("1;36", "-h, --help")+"      Show help")
-	fmt.Fprintln(out, "  "+p.paint("1;36", "-v, --version")+"   Show version")
+	var b strings.Builder
+	heading := func(title string) {
+		fmt.Fprintln(&b, "\n"+p.paint("1;34", title))
+	}
+	row := func(code, label, description string, width int) {
+		parts := strings.Split(label, ", ")
+		for i, part := range parts {
+			parts[i] = p.paint(code, part)
+		}
+		padding := strings.Repeat(" ", max(0, width-len(label)))
+		fmt.Fprintf(&b, "  %s%s  %s\n", strings.Join(parts, ", "), padding, description)
+	}
+	option := func(label, description string) {
+		row("1;36", label, description, len("-n, --dry-run"))
+	}
+
+	fmt.Fprintln(&b, usage(p, cmd))
+	fmt.Fprintln(&b)
+	if cmd.name == "" {
+		fmt.Fprintln(&b, "Sync MP3s to an iPod. Syncpod skips duplicates and keeps existing tracks.")
+		fmt.Fprintln(&b, "Run 'syncpod COMMAND -h' for command options.")
+		heading("commands:")
+		for _, c := range commands {
+			row("1;32", c.name, c.summary, len("-n, --dry-run"))
+		}
+	} else {
+		fmt.Fprintln(&b, cmd.summary)
+		if cmd.details != "" {
+			fmt.Fprintln(&b, "\n"+cmd.details)
+		}
+		if cmd.name == "settings" {
+			heading("examples:")
+			fmt.Fprintln(&b, "  syncpod settings IPOD")
+			fmt.Fprintln(&b, "  syncpod settings -n name=\"My iPod\" voiceover=on IPOD")
+			fmt.Fprintln(&b, "  syncpod settings music-sync=manual disk-use=on IPOD")
+			heading("settings:")
+			field := func(key, values, description string) {
+				fmt.Fprintf(&b, "  %s  %s  %s\n", p.paint("1;32", fmt.Sprintf("%-12s", key)),
+					p.paint("1;33", fmt.Sprintf("%-16s", values)), description)
+			}
+			field("name", "TEXT", "iPod name and volume label")
+			field("voiceover", "on|off", "Track announcements (Shuffle only)")
+			for _, f := range settingFields(&service.Preferences{}) {
+				values := f.off + "|" + f.on
+				if f.on == "on" {
+					values = "on|off"
+				}
+				field(f.key, values, f.label)
+			}
+			fmt.Fprintln(&b, "\nThe volume label uses up to 11 characters. Changing it unmounts the iPod on Linux.")
+		}
+	}
+
+	heading("options:")
+	option("-n, --dry-run", "preview changes without writing")
+	if cmd.name == "" {
+		option("--verify", "read back copied and reused MP3s before updating the library")
+		option("--verbose", "show file paths and disk space")
+	} else {
+		option("--verbose", cmd.verbose)
+	}
+	option("-h, --help", "show this help and exit")
+	if cmd.name == "" {
+		option("-v, --version", "print the version and exit")
+	}
+	io.WriteString(out, b.String())
+}
+
+func printError(out io.Writer, err error) {
+	p := colorFor(out)
+	fmt.Fprintln(out, "syncpod:", p.paint("1;35", "error:"), p.paint("35", clean(err.Error())))
 }
 
 func clean(s string) string {

@@ -3,28 +3,27 @@ package itunesdb
 import (
 	"errors"
 	"math"
+
+	"syncpod/internal/music"
 )
 
-type Tags struct {
-	Title, Artist, Album, Genre                       string
-	Size, Duration, Number, Disc, Year, Bitrate, Rate int
-	VBR                                               bool
-}
-
 const (
-	mp3Marker = 0x4d503320
-	musicType = 1
+	mp3Marker           = 0x4d503320
+	musicType           = 1
+	legacyTrackHeader   = 584
+	extendedTrackHeader = 624
 )
 
 type Track struct {
-	id       int
-	composer string
-	Path     string
-	Tags
+	id           int
+	composer     string
+	PersistentID uint64
+	Path         string
+	music.Tags
 }
 
 func readTrack(r record) (Track, error) {
-	t := Track{id: r.num(16)}
+	t := Track{id: r.num(16), PersistentID: le.Uint64(r[112:])}
 	t.VBR = le.Uint16(r[28:]) == 0x101
 	t.Size, t.Duration, t.Number, t.Year = r.num(36), r.num(40), r.num(44), r.num(52)
 	t.Bitrate, t.Rate, t.Disc = r.num(56), r.num(60)>>16, r.num(92)
@@ -48,8 +47,12 @@ func readTrack(r record) (Track, error) {
 	return t, nil
 }
 
-func (t Track) encode(album, artist int, libraryID []byte) record {
-	r := newRecord("mhit", 584)
+func (t *Track) encode(album, artist int, db *Database) record {
+	size := legacyTrackHeader
+	if db.extended {
+		size = extendedTrackHeader
+	}
+	r := newRecord("mhit", size)
 	r.put(16, t.id)
 	r.put(20, 1)
 	r.put(24, mp3Marker)
@@ -64,15 +67,23 @@ func (t Track) encode(album, artist int, libraryID []byte) record {
 	r.put(56, t.Bitrate)
 	r.put(60, t.Rate<<16)
 	r.put(92, t.Disc)
-	randomID(r, 112)
+	t.PersistentID = randomID(r, 112)
 	r.put(124, 0xffff0000)
 	r.put(136, int(math.Float32bits(float32(t.Rate))))
 	r.put(144, 12)
-	copy(r[168:176], r[112:120])
 	r.put(176, 65536)
 	r.put(208, musicType)
 	r.put(288, album)
-	copy(r[292:300], libraryID)
+	if db.extended {
+		r[124] = 1
+		r.put(164, 2)
+		r.put(256, 1)
+		r.put(500, t.id+1)
+		r.put(524, 2)
+	} else {
+		copy(r[168:176], r[112:120])
+		copy(r[292:300], db.header[36:44])
+	}
 	r.put(300, t.Size)
 	r.put(308, 0x80808080)
 	r.put(312, 0x8080)

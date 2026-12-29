@@ -13,6 +13,10 @@ var le = binary.LittleEndian
 
 type record []byte
 
+func (r record) validList(tag string) bool {
+	return len(r) >= 12 && string(r[:4]) == tag && r.num(4) >= 12 && r.num(4) <= len(r)
+}
+
 func (r record) num(at int) int   { return int(le.Uint32(r[at:])) }
 func (r record) put(at, n int)    { le.PutUint32(r[at:], uint32(n)) }
 func (r record) header() record   { return r[:r.num(4):r.num(4)] }
@@ -84,9 +88,10 @@ func (r record) text() (string, error) {
 			return string(b), nil
 		}
 	}
-	return "", errors.New("unsupported iTunesDB string encoding")
+	return "", fmt.Errorf("%w iTunesDB string encoding", ErrUnsupported)
 }
 
-func randomID(r record, at int) {
+func randomID(r record, at int) uint64 {
 	rand.Read(r[at : at+8])
+	return le.Uint64(r[at:])
 }

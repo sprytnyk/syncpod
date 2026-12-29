@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"syncpod/internal/itunesdb"
+	"syncpod/internal/music"
 )
 
 type duplicateKey struct {
@@ -50,7 +50,7 @@ func matchText(s string) string {
 	}, strings.Join(strings.Fields(s), " "))
 }
 
-func matchKey(m itunesdb.Tags) duplicateKey {
+func matchKey(m music.Tags) duplicateKey {
 	artist := matchText(m.Artist)
 	if name, ok := strings.CutPrefix(artist, "THE "); ok {
 		artist = name + ", THE"
@@ -62,7 +62,7 @@ func matchKey(m itunesdb.Tags) duplicateKey {
 }
 
 type candidate struct {
-	track itunesdb.Track
+	track music.Track
 	file  *Song
 }
 
@@ -72,7 +72,7 @@ type trackIndex struct {
 	repo   Repository
 }
 
-func (seen trackIndex) add(t itunesdb.Track, file *Song) {
+func (seen trackIndex) add(t music.Track, file *Song) {
 	c := &candidate{track: t, file: file}
 	seen.bySize[t.Size] = append(seen.bySize[t.Size], c)
 	key := matchKey(t.Tags)
@@ -113,7 +113,6 @@ func (seen trackIndex) duplicate(s Song) (bool, error) {
 type scanResult struct {
 	songs           []Song
 	skipped, failed int
-	deviceError     bool
 }
 
 func scan(ctx context.Context, repo Repository, report Reporter) (scanResult, error) {
@@ -124,19 +123,29 @@ func scan(ctx context.Context, repo Repository, report Reporter) (scanResult, er
 		repo:   repo,
 	}
 	tracks := repo.Tracks()
-	report.Library(repo.Name(), len(tracks))
+	if err := report.Library(repo.Name(), len(tracks)); err != nil {
+		return result, err
+	}
 	for _, t := range tracks {
 		if strings.EqualFold(filepath.Ext(t.Path), ".mp3") {
 			seen.add(t, nil)
 		}
 	}
-	err := repo.WalkSource(ctx, func(s Song, err error) {
+	paths, err := repo.SourcePaths(ctx)
+	if err != nil {
+		return result, err
+	}
+	if err := report.ScanProgress(0, len(paths)); err != nil {
+		return result, err
+	}
+	for i, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		s, err := repo.ReadSource(path)
 		var duplicate bool
 		if err == nil {
 			duplicate, err = seen.duplicate(s)
-			if err != nil {
-				result.deviceError = true
-			}
 		}
 		switch {
 		case duplicate:
@@ -150,8 +159,11 @@ func scan(ctx context.Context, repo Repository, report Reporter) (scanResult, er
 			report.Failed(s.Source, err)
 		default:
 			result.songs = append(result.songs, s)
-			seen.add(itunesdb.Track{Tags: s.Tags}, &s)
+			seen.add(music.Track{Tags: s.Tags}, &s)
 		}
-	})
-	return result, err
+		if err := report.ScanProgress(i+1, len(paths)); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
 }

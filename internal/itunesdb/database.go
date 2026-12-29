@@ -26,6 +26,8 @@ func (s *section) render() record {
 
 type Database struct {
 	header   record
+	shuffle  bool
+	extended bool
 	order    []int
 	sections map[int]*section
 	Tracks   []Track
@@ -33,23 +35,47 @@ type Database struct {
 	maxID    int
 }
 
+func (db *Database) Version() int { return db.header.num(16) }
+
+func (db *Database) RegularPlaylistCount() int { return len(db.sections[2].items) - 1 }
+
 func (db *Database) SameLibrary(other *Database) bool {
 	return bytes.Equal(db.header[24:32], other.header[24:32]) && bytes.Equal(db.header[36:44], other.header[36:44])
 }
 
+func (db *Database) MatchesHeader(raw []byte) bool {
+	h := db.header
+	return len(raw) >= len(h) && le.Uint64(h[24:]) != 0 &&
+		bytes.Equal(h[:8], raw[:8]) && bytes.Equal(h[12:20], raw[12:20]) &&
+		bytes.Equal(h[48:50], raw[48:50]) && bytes.Equal(h[88:108], raw[88:108]) &&
+		db.SameLibrary(&Database{header: raw})
+}
+
+var ErrUnsupported = errors.New("unsupported")
+
 func Parse(data []byte) (*Database, error) {
+	return parseDatabase(data, false)
+}
+
+func parseDatabase(data []byte, shuffle bool) (*Database, error) {
 	root, extra, err := take(data, "mhbd", 244)
 	if err != nil || len(extra) != 0 {
 		return nil, errors.New("invalid iTunesDB header or size")
 	}
-	if root.num(16) != 48 || root.num(12) != 1 || le.Uint16(root[48:]) != 0 || !bytes.Equal(root[88:108], make([]byte, 20)) {
-		return nil, errors.New("unsupported iTunesDB version or protected database")
+	if root.num(12) != 1 || le.Uint16(root[48:]) != 0 || !bytes.Equal(root[88:108], make([]byte, 20)) {
+		return nil, fmt.Errorf("%w iTunesDB header or protected database", ErrUnsupported)
 	}
 	sets, rest, err := records(root.body(), "mhsd", root.num(20), 16)
 	if err != nil || len(rest) > 0 {
 		return nil, errors.New("invalid database sections")
 	}
-	db := &Database{header: root.header(), sections: make(map[int]*section), ids: make(map[int]bool), maxID: 51}
+	db := &Database{
+		header:   root.header(),
+		shuffle:  shuffle,
+		sections: make(map[int]*section),
+		ids:      make(map[int]bool),
+		maxID:    51,
+	}
 	for _, set := range sets {
 		kind := set.kind()
 		if db.sections[kind] != nil {
@@ -62,7 +88,7 @@ func Parse(data []byte) (*Database, error) {
 		var minSize int
 		switch kind {
 		case 1:
-			list, item, minSize = "mhlt", "mhit", 584
+			list, item, minSize = "mhlt", "mhit", legacyTrackHeader
 		case 2, 3:
 			list, item, minSize = "mhlp", "mhyp", 48
 		case 4:
@@ -72,7 +98,7 @@ func Parse(data []byte) (*Database, error) {
 		default:
 			continue
 		}
-		if len(s.list) < 12 || string(s.list[:4]) != list || s.list.num(4) < 12 || s.list.num(4) > len(s.list) {
+		if !s.list.validList(list) {
 			return nil, fmt.Errorf("invalid %s", list)
 		}
 		s.items, rest, err = records(s.list.body(), item, s.list.num(8), minSize)
@@ -95,17 +121,66 @@ func Parse(data []byte) (*Database, error) {
 		db.maxID = max(db.maxID, t.id)
 		db.Tracks = append(db.Tracks, t)
 	}
-	for _, kind := range []int{2, 3} {
-		if s := db.sections[kind]; s != nil {
-			if _, err := db.master(s); err != nil {
-				return nil, err
-			}
-		}
+	if err := db.readLayout(); err != nil {
+		return nil, err
 	}
 	return db, nil
 }
 
-func (original *Database) Update(newTracks []Track) ([]byte, error) {
+func (db *Database) readLayout() error {
+	for _, kind := range []int{2, 3} {
+		s := db.sections[kind]
+		if s == nil {
+			continue
+		}
+		p, err := db.master(s)
+		if err != nil {
+			return err
+		}
+		extended := db.shuffle || p.hasVideoIndex()
+		if kind == 2 {
+			db.extended = extended
+		} else if extended != db.extended {
+			return errors.New("master playlists disagree on Video indexes")
+		}
+		if err := p.checkIndexes(extended); err != nil {
+			return err
+		}
+	}
+	for _, r := range db.sections[1].items {
+		size := r.num(4)
+		extended := size >= extendedTrackHeader
+		if extended != db.extended {
+			return fmt.Errorf("%w track header size %d for this playlist layout", ErrUnsupported, size)
+		}
+	}
+	return nil
+}
+
+func (db *Database) reparse(data []byte) (*Database, error) {
+	next, err := parseDatabase(data, db.shuffle)
+	if err != nil {
+		return nil, err
+	}
+	if next.Version() != db.Version() {
+		return nil, errors.New("iTunesDB version changed")
+	}
+	if next.extended != db.extended {
+		return nil, errors.New("iTunesDB layout changed")
+	}
+	return next, nil
+}
+
+func (db *Database) ValidateForSync() error {
+	for _, kind := range []int{4, 8} {
+		if _, err := readCatalog(db.sections[kind]); err != nil {
+			return err
+		}
+	}
+	return db.CheckPlaylistReferences()
+}
+
+func (original *Database) clone() *Database {
 	db := *original
 	db.sections = make(map[int]*section, len(original.sections))
 	for kind, s := range original.sections {
@@ -113,6 +188,11 @@ func (original *Database) Update(newTracks []Track) ([]byte, error) {
 		next.items = slices.Clone(s.items)
 		db.sections[kind] = &next
 	}
+	return &db
+}
+
+func (original *Database) Update(newTracks []Track) ([]byte, error) {
+	db := original.clone()
 	albums, err := readCatalog(db.sections[4])
 	if err != nil {
 		return nil, err
@@ -120,6 +200,14 @@ func (original *Database) Update(newTracks []Track) ([]byte, error) {
 	artists, err := readCatalog(db.sections[8])
 	if err != nil {
 		return nil, err
+	}
+	if db.extended && artists.s == nil {
+		artists.ids = make(map[catalogKey]int)
+		for i, track := range db.Tracks {
+			id := db.sections[1].items[i].num(480)
+			artists.ids[catalogKey{name: track.Artist}] = id
+			artists.last = max(artists.last, id)
+		}
 	}
 	reserved, err := db.missingPlaylistIDs()
 	if err != nil {
@@ -129,22 +217,29 @@ func (original *Database) Update(newTracks []Track) ([]byte, error) {
 		return nil, errors.New("no track IDs available")
 	}
 	added := slices.Clone(newTracks)
-	nextID := db.maxID + 1
+	nextID, stride := db.maxID+1, 1
+	if db.extended {
+		stride = 2
+		for _, t := range db.sections[1].items {
+			nextID = max(nextID, t.num(500)+1)
+		}
+	}
 	for i := range added {
 		for reserved[nextID] {
 			nextID++
 		}
-		if nextID > math.MaxUint32 {
+		if nextID+stride-1 > math.MaxUint32 {
 			return nil, errors.New("no track IDs available")
 		}
 		t := &added[i]
 		t.id = nextID
-		nextID++
+		nextID += stride
 		album := albums.include(catalogKey{t.Album, t.Artist})
 		artist := artists.include(catalogKey{name: t.Artist})
-		db.sections[1].items = append(db.sections[1].items, t.encode(album, artist, db.header[36:44]))
+		db.sections[1].items = append(db.sections[1].items, t.encode(album, artist, db))
 	}
 	tracks := slices.Concat(db.Tracks, added)
+	entries := playlistEntries(db.sections[1].items[len(db.Tracks):], db.extended)
 	for _, kind := range []int{2, 3} {
 		s := db.sections[kind]
 		if s == nil {
@@ -154,10 +249,19 @@ func (original *Database) Update(newTracks []Track) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := p.extend(s, tracks, added); err != nil {
-			return nil, err
-		}
+		p.extend(s, tracks, entries, db.extended)
 	}
+	out, err := db.render()
+	if err != nil {
+		return nil, err
+	}
+	if err := original.verify(out, tracks); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (db *Database) render() (record, error) {
 	out := slices.Clone(db.header)
 	for _, kind := range db.order {
 		s := db.sections[kind]
@@ -171,15 +275,11 @@ func (original *Database) Update(newTracks []Track) ([]byte, error) {
 	if len(out) > math.MaxUint32 {
 		return nil, errors.New("database too large")
 	}
-	out.complete()
-	if err := original.verify(out, tracks); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return out.complete(), nil
 }
 
 func (original *Database) verify(out []byte, tracks []Track) error {
-	check, err := Parse(out)
+	check, err := original.reparse(out)
 	if err != nil {
 		return fmt.Errorf("verify iTunesDB: %w", err)
 	}

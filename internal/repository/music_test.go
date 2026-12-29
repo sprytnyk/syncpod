@@ -80,7 +80,8 @@ func TestInvalidMP3(t *testing.T) {
 		want string
 	}{
 		{"short ID3", []byte("ID3\x04\x00\x00\x00\x00\x00\x10"), "truncated ID3"},
-		{"short frame", testMP3Frames(2)[:600], "truncated MP3 frame"},
+		{"short frame", testMP3Frames(2)[:600], "truncated MP3 frame at end of file: got 183 of 417 bytes"},
+		{"short last frame", testMP3Frames(3)[:3*417-44], "truncated MP3 frame at end of file: got 373 of 417 bytes"},
 		{"reserved version", append(testMP3Frames(1), 0xff, 0xeb, 0x90, 0), "invalid or unsupported MP3"},
 		{"sample rate change", append(testMP3Frames(1), 0xff, 0xfb, 0x94, 0), "invalid or unsupported MP3"},
 	} {

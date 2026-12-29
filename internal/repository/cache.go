@@ -6,14 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"maps"
 	"os"
 
 	"syncpod/internal/service"
 )
 
 const (
-	cachePath   = itunesDir + "/syncpod.cache"
+	cachePath   = syncpodDir + "/syncpod.cache"
 	cacheHeader = "syncpod-v1\n"
 	cacheLimit  = 16 << 20
 )
@@ -21,15 +20,12 @@ const (
 type cachedTrack struct {
 	Size, Modified int64
 	Digest, Audio  []byte
-	Missing        bool `json:",omitempty"`
 }
 
 type trackCache struct {
 	files    map[string]cachedTrack
-	missing  map[string]int
 	database []byte
 	previous fs.FileInfo
-	loaded   bool
 	dirty    bool
 }
 
@@ -41,7 +37,7 @@ func (c *trackCache) checksum(data []byte) []byte {
 }
 
 func loadCache(dir *os.Root, database []byte) *trackCache {
-	c := &trackCache{files: make(map[string]cachedTrack), missing: make(map[string]int), database: database}
+	c := &trackCache{files: make(map[string]cachedTrack), database: database}
 	info, err := dir.Lstat(cachePath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > cacheLimit {
 		return c
@@ -66,17 +62,7 @@ func loadCache(dir *os.Root, database []byte) *trackCache {
 	if json.Unmarshal(body, &files) != nil || files == nil {
 		return c
 	}
-	c.loaded = true
 	c.files = files
-	for path, entry := range files {
-		if !entry.Missing {
-			continue
-		}
-		delete(c.files, path)
-		if validTrackPath(path) {
-			c.missing[path] = int(entry.Size)
-		}
-	}
 	return c
 }
 
@@ -96,16 +82,7 @@ func (c *trackCache) forget(path string) {
 	}
 }
 
-func (c *trackCache) markMissing(path string, size int) {
-	c.forget(path)
-	if _, known := c.missing[path]; !known {
-		c.missing[path] = size
-		c.dirty = true
-	}
-}
-
 func (c *trackCache) remember(path string, info fs.FileInfo, s *service.Song) {
-	delete(c.missing, path)
 	c.files[path] = cachedTrack{
 		Size:     info.Size(),
 		Modified: info.ModTime().UnixNano(),
@@ -116,23 +93,7 @@ func (c *trackCache) remember(path string, info fs.FileInfo, s *service.Song) {
 }
 
 func (c *trackCache) save(dir *os.Root) error {
-	for path, size := range c.missing {
-		if _, err := statRegularFile(dir, path, size); err == nil {
-			delete(c.missing, path)
-			c.dirty = true
-		}
-	}
-	if !c.dirty {
-		return nil
-	}
-	files := c.files
-	if len(c.missing) != 0 {
-		files = maps.Clone(files)
-		for path, size := range c.missing {
-			files[path] = cachedTrack{Size: int64(size), Missing: true}
-		}
-	}
-	body, err := json.Marshal(files)
+	body, err := json.Marshal(c.files)
 	if err != nil {
 		return err
 	}
@@ -141,14 +102,17 @@ func (c *trackCache) save(dir *os.Root) error {
 	if len(data) > cacheLimit {
 		return errors.New("track cache too large")
 	}
-	tmp, err := createTemp(dir, cachePath, bytes.NewReader(data), len(data))
+	if err := ensureSyncpodDir(dir); err != nil {
+		return err
+	}
+	tmp, err := stageBytes(dir, cachePath, data)
 	if err != nil {
 		return err
 	}
 	if err := c.replace(dir, tmp.path); err != nil {
 		return errors.Join(err, tmp.remove(dir))
 	}
-	return syncDir(dir, itunesDir)
+	return syncDir(dir, syncpodDir)
 }
 
 func (c *trackCache) replace(dir *os.Root, staged string) error {

@@ -6,6 +6,20 @@ import (
 	"syscall"
 )
 
+const lockFlags = syscall.O_NOFOLLOW | syscall.O_NONBLOCK
+
+func userDataDir() (string, error) {
+	return os.UserConfigDir()
+}
+
+func tryLock(file *os.File) error {
+	err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err == syscall.EWOULDBLOCK {
+		return errAlreadyRunning
+	}
+	return err
+}
+
 func verificationBuffer() []byte { return make([]byte, 128<<10) }
 
 func openForVerify(dir *os.Root, name string) (*os.File, error) {

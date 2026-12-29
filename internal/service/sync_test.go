@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
-	"syncpod/internal/itunesdb"
+	"syncpod/internal/music"
 )
 
 type testRepository struct {
@@ -17,16 +19,25 @@ type testRepository struct {
 	installErr error
 }
 
-func (r *testRepository) Name() string             { return "iPod" }
-func (r *testRepository) Tracks() []itunesdb.Track { return nil }
-func (r *testRepository) ReadTrack(itunesdb.Track) (*Song, error) {
+func (*testRepository) PrepareSettings(context.Context, SettingsChange) (SettingsPlan, error) {
+	panic("unexpected settings read")
+}
+
+func (r *testRepository) Name() string          { return "iPod" }
+func (r *testRepository) Tracks() []music.Track { return nil }
+func (r *testRepository) ReadTrack(music.Track) (*Song, error) {
 	panic("empty library")
 }
 
-func (r *testRepository) WalkSource(_ context.Context, visit func(Song, error)) error {
-	visit(Song{Source: "one.mp3"}, nil)
-	visit(Song{Source: "bad.mp3"}, errors.New("bad file"))
-	return nil
+func (r *testRepository) SourcePaths(context.Context) ([]string, error) {
+	return []string{"one.mp3", "bad.mp3"}, nil
+}
+
+func (r *testRepository) ReadSource(path string) (Song, error) {
+	if path == "bad.mp3" {
+		return Song{Source: path}, errors.New("bad file")
+	}
+	return Song{Source: path}, nil
 }
 
 func (r *testRepository) Prepare(songs []Song) (Batch, error) {
@@ -45,18 +56,17 @@ func (r *testRepository) Prepare(songs []Song) (Batch, error) {
 	}, nil
 }
 
+func (r *testRepository) Recover(context.Context, bool) (string, error) { return "", nil }
+
 func (r *testRepository) CleanTemps() error {
 	r.calls = append(r.calls, "clean")
 	return nil
 }
 
+func (*testRepository) CacheChanged() bool { return true }
+
 func (r *testRepository) SaveCache() error {
 	r.calls = append(r.calls, "save")
-	return nil
-}
-
-func (r *testRepository) PruneBackups(bool) error {
-	r.calls = append(r.calls, "prune")
 	return nil
 }
 
@@ -68,17 +78,100 @@ func (r *testRepository) Close() error {
 type testReport struct {
 	preview       string
 	added, failed int
+	progress      []TransferProgress
+	finalized     [][2]int
+	stages        []Action
 }
 
-func (*testReport) Library(string, int)                       {}
-func (*testReport) Skipped(string)                            {}
-func (*testReport) Failed(string, error)                      {}
-func (*testReport) Space(uint64, uint64)                      {}
-func (*testReport) Progress(Action, int, int, Transfer) error { return nil }
-func (*testReport) Backup(string)                             {}
-func (*testReport) Warning(error)                             {}
-func (r *testReport) Preview(t Transfer)                      { r.preview = t.Source }
-func (r *testReport) Summary(added, _, failed int)            { r.added, r.failed = added, failed }
+func (*testReport) CheckingDatabase() error        { return nil }
+func (*testReport) Library(string, int) error      { return nil }
+func (*testReport) ScanProgress(int, int) error    { return nil }
+func (*testReport) Skipped(string)                 {}
+func (*testReport) Failed(string, error)           {}
+func (*testReport) Space(uint64, uint64)           {}
+func (*testReport) Restored(string)                {}
+func (*testReport) Backup(string)                  {}
+func (*testReport) SavingCache()                   {}
+func (*testReport) Warning(error)                  {}
+func (r *testReport) Preview(t Transfer)           { r.preview = t.Source }
+func (r *testReport) Summary(added, _, failed int) { r.added, r.failed = added, failed }
+
+func (r *testReport) Progress(p TransferProgress) error {
+	r.progress = append(r.progress, p)
+	return nil
+}
+
+func (r *testReport) FinalizeProgress(done, total int) error {
+	r.finalized = append(r.finalized, [2]int{done, total})
+	return nil
+}
+
+func (r *testReport) SyncingDirectories() error {
+	r.stages = append(r.stages, SyncingDirectories)
+	return nil
+}
+
+func (r *testReport) UpdatingDatabase() error {
+	r.stages = append(r.stages, UpdatingDatabase)
+	return nil
+}
+
+func TestFinalizationProgress(t *testing.T) {
+	batch := Batch{Transfers: []Transfer{{}, {Reused: true}}}
+	var report testReport
+	progress := batch.progress(&report)
+	for done := 0; done <= 2; done++ {
+		if err := progress(Finalizing, done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, action := range []Action{SyncingDirectories, UpdatingDatabase} {
+		if err := progress(action, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(report.finalized, [][2]int{{0, 2}, {1, 2}, {2, 2}}) ||
+		!slices.Equal(report.stages, []Action{SyncingDirectories, UpdatingDatabase}) || len(report.progress) != 0 {
+		t.Fatalf("unexpected finalization progress %+v", report)
+	}
+}
+
+func TestTransferProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := Transfer{Size: 6_000_000}
+		second := Transfer{Size: 8_000_000, Reused: true}
+		third := Transfer{Size: 4_000_000}
+		batch := Batch{Transfers: []Transfer{first, second, third}}
+		var report testReport
+		progress := batch.progress(&report)
+		step := func(action Action, done int, wait time.Duration) {
+			t.Helper()
+			time.Sleep(wait)
+			if err := progress(action, done); err != nil {
+				t.Fatal(err)
+			}
+		}
+		step(Copied, 0, 0)
+		step(Copied, 1, 3*time.Second)
+		step(Reused, 2, 0)
+		step(Copied, 3, time.Second)
+		step(Verified, 0, 0)
+		step(Verified, 1, time.Second)
+		step(Verified, 2, time.Second)
+		want := []TransferProgress{
+			{Action: Copied, Total: 3},
+			{Action: Copied, Done: 1, Total: 3, Track: first, Elapsed: 3 * time.Second, BytesPerSecond: 2e6},
+			{Action: Reused, Done: 2, Total: 3, Track: second, Elapsed: 3 * time.Second, BytesPerSecond: 2e6},
+			{Action: Copied, Done: 3, Total: 3, Track: third, Elapsed: 4 * time.Second, BytesPerSecond: 2.5e6},
+			{Action: Verified, Total: 3},
+			{Action: Verified, Done: 1, Total: 3, Track: first, Elapsed: time.Second, BytesPerSecond: 6e6},
+			{Action: Verified, Done: 2, Total: 3, Track: second, Elapsed: 2 * time.Second, BytesPerSecond: 7e6},
+		}
+		if !slices.Equal(report.progress, want) {
+			t.Fatalf("progress %+v, want %+v", report.progress, want)
+		}
+	})
+}
 
 func TestSyncWithInjectedRepository(t *testing.T) {
 	const enough = 100 + (256 << 20)
@@ -91,13 +184,13 @@ func TestSyncWithInjectedRepository(t *testing.T) {
 		wantAdded  int
 	}{
 		{"preview", true, enough, nil, []string{"prepare", "close"}, 1},
-		{"partial sync", false, enough, nil, []string{"clean", "prepare", "install", "verify", "save", "prune", "close"}, 1},
+		{"partial sync", false, enough, nil, []string{"clean", "prepare", "install", "verify", "save", "close"}, 1},
 		{"low space", false, enough - 1, nil, []string{"clean", "prepare", "close"}, 0},
 		{"write failed", false, enough, io.ErrShortWrite, []string{"clean", "prepare", "install", "verify", "close"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &testRepository{free: tc.free, installErr: tc.installErr}
-			svc := New(func(source, mount string) (Repository, error) {
+			svc := New(func(source, mount string, checking func() error) (Repository, error) {
 				if source != "music" || mount != "iPod" {
 					t.Fatalf("unexpected paths %q, %q", source, mount)
 				}

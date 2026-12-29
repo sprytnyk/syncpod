@@ -17,7 +17,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"syncpod/internal/itunesdb"
+	"syncpod/internal/music"
 	"syncpod/internal/service"
 )
 
@@ -74,7 +74,7 @@ func syncsafe(b []byte) int {
 	return int(b[0])<<21 | int(b[1])<<14 | int(b[2])<<7 | int(b[3])
 }
 
-func readID3(m *itunesdb.Tags, b []byte, version, flags byte) {
+func readID3(m *music.Tags, b []byte, version, flags byte) {
 	if flags&0x40 != 0 && len(b) >= 4 {
 		n := syncsafe(b)
 		if version == 3 {
@@ -122,7 +122,7 @@ func readID3(m *itunesdb.Tags, b []byte, version, flags byte) {
 	}
 }
 
-func readTags(tags *itunesdb.Tags, reader *bufio.Reader) error {
+func readTags(tags *music.Tags, reader *bufio.Reader) error {
 	header, err := reader.Peek(10)
 	if err != nil {
 		return errors.New("missing MP3 header")
@@ -183,8 +183,11 @@ func readAudio(s *service.Song, reader *bufio.Reader) error {
 		}
 		size := perFrame*125*kbps/rate + int((data[2]>>1)&1)
 		frame, err := reader.Peek(size)
+		if errors.Is(err, io.EOF) {
+			return fmt.Errorf("truncated MP3 frame at end of file: got %d of %d bytes", len(frame), size)
+		}
 		if err != nil {
-			return fmt.Errorf("truncated MP3 frame: %w", err)
+			return fmt.Errorf("read MP3 frame: %w", err)
 		}
 		audio.Write(frame)
 		reader.Discard(size)
@@ -248,12 +251,13 @@ func metadata(dir *os.Root, name string) (service.Song, error) {
 	return s, nil
 }
 
-func (l *library) WalkSource(ctx context.Context, visit func(service.Song, error)) error {
+func (l *repository) SourcePaths(ctx context.Context) ([]string, error) {
 	mount, err := l.dir.Stat(".")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return fs.WalkDir(l.source.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+	var paths []string
+	err = fs.WalkDir(l.source.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -273,27 +277,30 @@ func (l *library) WalkSource(ctx context.Context, visit func(service.Song, error
 			}
 			return nil
 		}
-		if !entry.Type().IsRegular() || !strings.EqualFold(filepath.Ext(path), ".mp3") {
-			return nil
+		if entry.Type().IsRegular() && strings.EqualFold(filepath.Ext(path), ".mp3") {
+			paths = append(paths, path)
 		}
-		s, err := metadata(l.source, path)
-		visit(s, err)
 		return nil
 	})
+	return paths, err
+}
+
+func (l *repository) ReadSource(path string) (service.Song, error) {
+	return metadata(l.source, path)
 }
 
 func validTrackPath(path string) bool {
 	return fs.ValidPath(path) && !strings.Contains(path, "\\") && strings.HasPrefix(strings.ToLower(path), "ipod_control/music/")
 }
 
-func (l *library) ReadTrack(track itunesdb.Track) (*service.Song, error) {
-	path := trackPath(track)
+func (l *musicStore) ReadTrack(track music.Track) (*service.Song, error) {
+	path := track.Path
 	if !validTrackPath(path) {
 		return nil, fmt.Errorf("invalid iPod track path %q", path)
 	}
 	info, err := statRegularFile(l.dir, path, track.Size)
 	if err != nil {
-		l.cache.markMissing(path, track.Size)
+		l.cache.forget(path)
 		return nil, err
 	}
 	if cached := l.cache.lookup(path, info); cached != nil {

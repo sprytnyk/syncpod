@@ -1,137 +1,341 @@
 package repository
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"syncpod/internal/itunesdb"
+	"syncpod/internal/music"
 	"syncpod/internal/service"
 )
 
-type library struct {
-	source, dir *os.Root
-	original    []byte
-	db          *itunesdb.Database
-	cache       *trackCache
+const databasePath = itunesDir + "/iTunesDB"
+
+type itunesLibrary struct {
+	*musicStore
+	original []byte
+	db       *itunesdb.Database
+	playback []byte
+	pending  *pendingPlayback
+	restore  *restoration
+	shuffle  *itunesdb.Shuffle
 }
 
-func Open(source, mount string) (service.Repository, error) {
-	return openLibrary(source, mount, openDevice)
-}
-
-func openLibrary(source, mount string, open func(string) (*os.Root, error)) (service.Repository, error) {
-	src, err := os.OpenRoot(source)
-	if err != nil {
-		return nil, err
-	}
-	dir, err := open(mount)
-	if err != nil {
-		src.Close()
-		return nil, err
-	}
-	lib, err := loadLibrary(src, dir)
-	if err != nil {
-		dir.Close()
-		src.Close()
-		return nil, err
-	}
-	return lib, nil
-}
-
-func loadLibrary(source, dir *os.Root) (*library, error) {
+func OpenITunesDB(source, dir *os.Root) (service.Backend, error) {
 	original, err := load(dir)
 	if err != nil {
 		return nil, err
 	}
-	db, err := itunesdb.Parse(original)
-	if err != nil {
-		return nil, err
+	return openLibrary(source, dir, original, nil)
+}
+
+func parseLibrary(metadata, sd []byte) (*itunesLibrary, error) {
+	lib := &itunesLibrary{original: metadata, playback: sd}
+	if sd != nil {
+		pair, err := itunesdb.ParseShuffle(metadata, sd)
+		if err != nil {
+			return nil, err
+		}
+		lib.shuffle, lib.db = pair, pair.Database
+	} else {
+		db, err := itunesdb.Parse(metadata)
+		if err != nil {
+			return nil, err
+		}
+		lib.db = db
 	}
-	lib := &library{source: source, dir: dir, original: original, db: db, cache: loadCache(dir, original)}
-	if !lib.cache.loaded {
-		lib.recoverMissingTracks()
+	if err := lib.db.ValidateForSync(); err != nil {
+		return nil, fmt.Errorf("invalid iTunesDB: %w", err)
 	}
 	return lib, nil
 }
 
-func (l *library) recoverMissingTracks() {
-	backups, err := fs.Glob(l.dir.FS(), databasePath+".*.bak")
-	if err == nil && len(backups) == 0 {
-		return
-	}
-	for _, track := range l.db.Tracks {
-		path := trackPath(track)
-		if !validTrackPath(path) || !strings.HasSuffix(strings.ToLower(path), ".mp3") {
-			continue
+func openLibrary(source, dir *os.Root, metadata, sd []byte) (*itunesLibrary, error) {
+	lib, err := parseLibrary(metadata, sd)
+	if err != nil && sd != nil {
+		path, data, findErr := findPlayback(dir, metadata, sd)
+		if findErr != nil {
+			return nil, findErr
 		}
-		if _, err := statRegularFile(l.dir, path, track.Size); err != nil {
-			l.cache.markMissing(path, track.Size)
+		if path != "" {
+			lib, err = parseLibrary(metadata, data)
+			if err != nil {
+				return nil, err
+			}
+			lib.pending = &pendingPlayback{path: path, old: sd}
 		}
 	}
+	if err != nil {
+		if source == nil || errors.Is(err, itunesdb.ErrUnsupported) {
+			return nil, err
+		}
+		lib, err = planRestore(dir, metadata, sd, err)
+		if err != nil {
+			return nil, err
+		}
+	}
+	tracks := make([]music.Track, len(lib.db.Tracks))
+	for i, t := range lib.db.Tracks {
+		tracks[i] = music.Track{Tags: t.Tags, Path: trackPath(t)}
+	}
+	lib.musicStore = &musicStore{source: source, dir: dir, tracks: tracks, cache: loadCache(dir, lib.original)}
+	return lib, nil
 }
 
-func (l *library) Close() error {
-	return errors.Join(l.dir.Close(), l.source.Close())
+func load(dir *os.Root) ([]byte, error) {
+	if err := checkLibraryPaths(dir); err != nil {
+		return nil, err
+	}
+	return dir.ReadFile(databasePath)
 }
 
-func (l *library) Name() string {
-	return l.dir.Name()
+func checkLibraryPaths(dir *os.Root) error {
+	for _, path := range []string{"iPod_Control", musicDir, itunesDir, databasePath} {
+		info, err := dir.Lstat(path)
+		if err != nil {
+			return err
+		}
+		valid := info.IsDir()
+		if path == databasePath {
+			valid = info.Mode().IsRegular()
+		}
+		if !valid {
+			return fmt.Errorf("unexpected file or symlink at %s", path)
+		}
+	}
+	if err := checkSyncpodDir(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if _, err := dir.Lstat(itunesDir + "/iTunesCDB"); !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("cannot use a compressed iPod database")
+	}
+	return nil
 }
 
-func (l *library) Tracks() []itunesdb.Track {
-	return l.db.Tracks
-}
-
-func (l *library) SaveCache() error {
-	return l.cache.save(l.dir)
+func trackPath(t itunesdb.Track) string {
+	return strings.ReplaceAll(strings.TrimPrefix(t.Path, ":"), ":", "/")
 }
 
 type installation struct {
-	*library
-	songs   []service.Song
-	targets []itunesdb.Track
-	reused  map[string]fs.FileInfo
-	updated []byte
+	lib *itunesLibrary
+	*musicTransfer
+	databaseUpdate
 }
 
-func (l *library) newInstallation(songs []service.Song) (*installation, error) {
-	p := &installation{library: l, songs: songs}
-	var err error
-	p.targets, err = p.destinations()
+type databaseUpdate struct {
+	device                *os.Root
+	original, updated     []byte
+	playback, newPlayback []byte
+}
+
+func (l *itunesLibrary) databaseUpdate(metadata, playback []byte) databaseUpdate {
+	return databaseUpdate{
+		device: l.dir, original: l.original, playback: l.playback,
+		updated: metadata, newPlayback: playback,
+	}
+}
+
+func (l *itunesLibrary) newInstallation(songs []service.Song) (*installation, error) {
+	p, err := l.planTransfer(songs)
 	if err != nil {
 		return nil, err
 	}
-	p.updated, err = l.db.Update(p.targets)
+	added := make([]itunesdb.Track, len(p.targets))
+	for i, t := range p.targets {
+		added[i] = itunesdb.Track{Tags: t.Tags, Path: ":" + strings.ReplaceAll(t.Path, "/", ":")}
+	}
+	var updated, playback []byte
+	if l.shuffle != nil {
+		updated, playback, err = l.shuffle.Update(added)
+	} else {
+		updated, err = l.db.Update(added)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return p, nil
+	return &installation{
+		lib:            l,
+		musicTransfer:  p,
+		databaseUpdate: l.databaseUpdate(updated, playback),
+	}, nil
 }
 
-func (l *library) Prepare(songs []service.Song) (service.Batch, error) {
+func (l *itunesLibrary) Prepare(songs []service.Song) (service.Batch, error) {
 	p, err := l.newInstallation(songs)
 	if err != nil {
 		return service.Batch{}, err
 	}
-	free, err := freeSpace(l.dir.Name())
+	batch, err := p.batch()
 	if err != nil {
 		return service.Batch{}, err
 	}
-	batch := service.Batch{
-		Required:  uint64(len(l.original) + len(p.updated)),
-		Free:      free,
-		Install:   p.install,
-		Transfers: make([]service.Transfer, len(p.targets)),
-	}
-	for i, t := range p.targets {
-		path := trackPath(t)
-		reused := p.reused[path] != nil
-		if !reused {
-			batch.Required += uint64(t.Size)
-		}
-		batch.Transfers[i] = service.Transfer{Source: songs[i].Source, Destination: path, Reused: reused}
-	}
+	batch.Required += uint64(len(p.original) + len(p.updated) + len(p.playback) + len(p.newPlayback))
+	batch.Install = p.install
 	return batch, nil
+}
+
+func (p *installation) install(ctx context.Context, verify bool, progress service.Progress) (backup string, err error) {
+	dir := p.dir
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := p.verifyOriginal(); err != nil {
+		return "", err
+	}
+	backup, err = p.lib.backup(false)
+	if err != nil {
+		return backup, err
+	}
+	created, err := p.transfer(ctx, verify, progress)
+	if err == nil {
+		err = progress(service.UpdatingDatabase, 0)
+	}
+	if err == nil {
+		err = p.publish(ctx, backup, p.reused)
+	}
+	if err != nil {
+		if len(created) != 0 && p.verifyOriginal() == nil {
+			for _, file := range created {
+				err = errors.Join(err, file.remove(dir))
+			}
+		}
+		return backup, err
+	}
+	p.cache.database = p.updated
+	return filepath.Join(dir.Name(), backup), nil
+}
+
+func (l *itunesLibrary) updateSettings(ctx context.Context, updated, playback []byte) (string, error) {
+	change := l.databaseUpdate(updated, playback)
+	needed := len(l.original) + len(l.playback) + len(playback)
+	renamed := !bytes.Equal(updated, l.original)
+	if renamed {
+		needed += len(updated)
+	}
+	if err := checkWriteSpace(l.dir, needed); err != nil {
+		return "", err
+	}
+	if err := change.verifyOriginal(); err != nil {
+		return "", err
+	}
+	backup, err := l.backup(false)
+	if err != nil {
+		return "", err
+	}
+	if err := change.publish(ctx, backup, nil); err != nil {
+		return "", err
+	}
+	if renamed && len(l.cache.files) > 0 {
+		l.cache.database = updated
+		l.cache.dirty = true
+	}
+	return filepath.Join(l.dir.Name(), backup), nil
+}
+
+func (p *databaseUpdate) publish(ctx context.Context, backup string, reused map[string]fs.FileInfo) (err error) {
+	dir, updated := p.device, p.updated
+	var created []createdFile
+	replaced := false
+	defer func() {
+		if replaced || p.verifyOriginal() != nil {
+			return
+		}
+		for _, file := range created {
+			err = errors.Join(err, file.remove(dir))
+		}
+	}()
+	var staged, sd createdFile
+	if !bytes.Equal(updated, p.original) {
+		staged, err = stageBytes(dir, databaseBase, updated)
+		if err != nil {
+			return err
+		}
+		created = append(created, staged)
+	}
+	if p.newPlayback != nil && !bytes.Equal(p.newPlayback, p.playback) {
+		base := playbackTempBase(p.playback, updated, p.newPlayback)
+		sd, err = stageBytes(dir, base, p.newPlayback)
+		if err != nil {
+			return err
+		}
+		created = append(created, sd)
+		if err := verifyFile(dir, sd.path, p.newPlayback); err != nil {
+			return err
+		}
+		if err := syncDir(dir, syncpodDir); err != nil {
+			return err
+		}
+	}
+	if err := p.checkReplacement(ctx, staged.path, reused); err != nil {
+		return err
+	}
+	if staged.path != "" {
+		if err := dir.Rename(staged.path, databasePath); err != nil {
+			return err
+		}
+		replaced = true
+	}
+	if sd.path != "" {
+		if replaced {
+			err = syncDir(dir, itunesDir)
+		}
+		if err == nil {
+			err = dir.Rename(sd.path, playbackPath)
+		}
+		if err != nil {
+			return fmt.Errorf("finish interrupted iTunesSD update (backup %s): %w", backup, err)
+		}
+		replaced = true
+	}
+	if err = errors.Join(syncDir(dir, itunesDir), syncDir(dir, syncpodDir)); err == nil {
+		err = verifyDatabases(dir, updated, p.newPlayback)
+	}
+	if err != nil {
+		return fmt.Errorf("check iPod after replacing database (backup %s): %w", backup, err)
+	}
+	return nil
+}
+
+func (p *databaseUpdate) verifyOriginal() error {
+	if err := checkLibraryPaths(p.device); err != nil {
+		return err
+	}
+	return verifyDatabases(p.device, p.original, p.playback)
+}
+
+func verifyDatabases(dir *os.Root, metadata, playback []byte) error {
+	if err := verifyFile(dir, databasePath, metadata); err != nil {
+		return err
+	}
+	if playback != nil {
+		return verifyFile(dir, playbackPath, playback)
+	}
+	return nil
+}
+
+func (p *databaseUpdate) checkReplacement(ctx context.Context, staged string, reused map[string]fs.FileInfo) error {
+	if staged != "" {
+		if err := verifyFile(p.device, staged, p.updated); err != nil {
+			return err
+		}
+	}
+	for path, before := range reused {
+		info, err := statRegularFile(p.device, path, int(before.Size()))
+		if err != nil {
+			return err
+		}
+		if !unchangedFile(before, info) {
+			return fmt.Errorf("reused file changed: %s", path)
+		}
+	}
+	if err := p.verifyOriginal(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }

@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
-	"syncpod/internal/itunesdb"
+	"syncpod/internal/music"
 )
 
 var ErrTracksFailed = errors.New("some tracks failed")
+
+const SpaceReserve = 256 << 20
 
 type Request struct {
 	Source, Mount  string
@@ -20,11 +23,12 @@ type Request struct {
 type Song struct {
 	Source        string
 	Digest, Audio [sha256.Size]byte
-	itunesdb.Tags
+	music.Tags
 }
 
 type Transfer struct {
 	Source, Destination string
+	Size                int
 	Reused              bool
 }
 
@@ -34,9 +38,20 @@ const (
 	Copied Action = iota
 	Reused
 	Verified
+	Finalizing
+	SyncingDirectories
+	UpdatingDatabase
 )
 
 type Progress func(Action, int) error
+
+type TransferProgress struct {
+	Action         Action
+	Done, Total    int
+	Track          Transfer
+	Elapsed        time.Duration
+	BytesPerSecond float64
+}
 
 type Batch struct {
 	Transfers      []Transfer
@@ -45,30 +60,49 @@ type Batch struct {
 }
 
 type Repository interface {
+	Eject(context.Context) error
+	Volume(context.Context) (Volume, error)
 	io.Closer
 	Name() string
-	Tracks() []itunesdb.Track
-	WalkSource(context.Context, func(Song, error)) error
-	ReadTrack(itunesdb.Track) (*Song, error)
+	SourcePaths(context.Context) ([]string, error)
+	ReadSource(string) (Song, error)
+	Backend
+}
+
+type Backend interface {
+	PrepareSettings(context.Context, SettingsChange) (SettingsPlan, error)
+	Tracks() []music.Track
+	ReadTrack(music.Track) (*Song, error)
+	Recover(context.Context, bool) (string, error)
 	CleanTemps() error
 	Prepare([]Song) (Batch, error)
+	PrepareVoiceOver(context.Context, string) (VoiceOverPlan, error)
+	PrepareClear(context.Context) (ClearPlan, error)
+	CacheChanged() bool
 	SaveCache() error
-	PruneBackups(deviceError bool) error
 }
 
 type Reporter interface {
-	Library(name string, tracks int)
+	CheckingDatabase() error
+	Library(name string, tracks int) error
+	ScanProgress(done, total int) error
 	Skipped(path string)
 	Failed(path string, err error)
 	Space(required, free uint64)
 	Preview(Transfer)
-	Progress(action Action, done, total int, track Transfer) error
+	Progress(TransferProgress) error
+	FinalizeProgress(done, total int) error
+	SyncingDirectories() error
+	UpdatingDatabase() error
 	Backup(path string)
+	Restored(path string)
+	SavingCache()
+	VoiceOver(count int)
 	Warning(error)
 	Summary(added, skipped, failed int)
 }
 
-type OpenRepository func(source, mount string) (Repository, error)
+type OpenRepository func(source, mount string, checking func() error) (Repository, error)
 
 type Service struct {
 	open OpenRepository
@@ -78,8 +112,19 @@ func New(open OpenRepository) *Service {
 	return &Service{open: open}
 }
 
+func recoverBeforeWrite(ctx context.Context, repo Repository) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := repo.Recover(ctx, false)
+	return err
+}
+
 func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error {
-	repo, err := s.open(req.Source, req.Mount)
+	if req.Source == "" {
+		return errors.New("missing source directory")
+	}
+	repo, err := s.open(req.Source, req.Mount, report.CheckingDatabase)
 	if err != nil {
 		return err
 	}
@@ -87,6 +132,13 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 	result, err := scan(ctx, repo, report)
 	if err != nil {
 		return err
+	}
+	backup, err := repo.Recover(ctx, req.DryRun)
+	if err != nil {
+		return err
+	}
+	if backup != "" {
+		report.Restored(backup)
 	}
 	if !req.DryRun && ctx.Err() == nil {
 		if err := repo.CleanTemps(); err != nil {
@@ -100,21 +152,20 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 			return err
 		}
 	}
-	report.Summary(added, result.skipped, result.failed)
 	if !req.DryRun && ctx.Err() == nil {
+		generateVoiceOver(ctx, repo, report)
+	}
+	if !req.DryRun && ctx.Err() == nil && repo.CacheChanged() {
+		report.SavingCache()
 		if err := repo.SaveCache(); err != nil {
 			report.Warning(fmt.Errorf("save track cache: %w", err))
 		}
 	}
-	if !req.DryRun && added > 0 {
-		if err := repo.PruneBackups(result.deviceError); err != nil {
-			report.Warning(fmt.Errorf("clean up old backups: %w", err))
-		}
-	}
+	report.Summary(added, result.skipped, result.failed)
 	if result.failed != 0 {
 		return ErrTracksFailed
 	}
-	return nil
+	return ctx.Err()
 }
 
 func addSongs(ctx context.Context, repo Repository, req Request, songs []Song, report Reporter) error {
@@ -123,7 +174,7 @@ func addSongs(ctx context.Context, repo Repository, req Request, songs []Song, r
 		return err
 	}
 	report.Space(batch.Required, batch.Free)
-	if batch.Required+(256<<20) > batch.Free {
+	if batch.Required+SpaceReserve > batch.Free {
 		return errors.New("insufficient space with a 256 MiB reserve")
 	}
 	if req.DryRun {
@@ -132,20 +183,40 @@ func addSongs(ctx context.Context, repo Repository, req Request, songs []Song, r
 		}
 		return nil
 	}
-	progress := func(action Action, done int) error {
-		var t Transfer
-		if done > 0 {
-			t = batch.Transfers[done-1]
-		}
-		return report.Progress(action, done, len(batch.Transfers), t)
-	}
-	if err := progress(Copied, 0); err != nil {
-		return err
-	}
-	backup, err := batch.Install(ctx, req.Verify, progress)
+	backup, err := batch.Install(ctx, req.Verify, batch.progress(report))
 	if err != nil {
 		return err
 	}
 	report.Backup(backup)
 	return nil
+}
+
+func (b Batch) progress(report Reporter) Progress {
+	var start time.Time
+	var bytes uint64
+	return func(action Action, done int) error {
+		switch action {
+		case Finalizing:
+			return report.FinalizeProgress(done, len(b.Transfers))
+		case SyncingDirectories:
+			return report.SyncingDirectories()
+		case UpdatingDatabase:
+			return report.UpdatingDatabase()
+		}
+		p := TransferProgress{Action: action, Done: done, Total: len(b.Transfers)}
+		if done == 0 {
+			start = time.Now()
+			bytes = 0
+			return report.Progress(p)
+		}
+		p.Track = b.Transfers[done-1]
+		if action != Reused {
+			bytes += uint64(p.Track.Size)
+		}
+		p.Elapsed = time.Since(start)
+		if p.Elapsed > 0 {
+			p.BytesPerSecond = float64(bytes) / p.Elapsed.Seconds()
+		}
+		return report.Progress(p)
+	}
 }

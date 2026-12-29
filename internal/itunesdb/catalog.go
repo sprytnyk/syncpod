@@ -10,10 +10,10 @@ type catalog struct {
 }
 
 func readCatalog(s *section) (*catalog, error) {
-	c := &catalog{s: s, ids: map[catalogKey]int{}}
 	if s == nil {
-		return c, nil
+		return &catalog{}, nil
 	}
+	c := &catalog{s: s, ids: map[catalogKey]int{}}
 	for _, r := range s.items {
 		props, rest, err := records(r.body(), "mhod", r.num(12), 16)
 		if err != nil || len(rest) > 0 {
@@ -39,7 +39,7 @@ func readCatalog(s *section) (*catalog, error) {
 }
 
 func (c *catalog) include(key catalogKey) int {
-	if c.s == nil {
+	if c.ids == nil {
 		return 0
 	}
 	if id, ok := c.ids[key]; ok {
@@ -47,6 +47,9 @@ func (c *catalog) include(key catalogKey) int {
 	}
 	c.last++
 	c.ids[key] = c.last
+	if c.s == nil {
+		return c.last
+	}
 	var r record
 	if c.s.raw.kind() == 4 {
 		r = newRecord("mhia", 88)

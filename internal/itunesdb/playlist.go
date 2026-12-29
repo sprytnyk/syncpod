@@ -91,9 +91,6 @@ func (db *Database) master(s *section) (playlist, error) {
 			}
 			seen[id] = true
 		}
-		if err := p.checkIndexes(); err != nil {
-			return p, err
-		}
 	}
 	if p.index < 0 {
 		return p, errors.New("master playlist missing")
@@ -101,14 +98,28 @@ func (db *Database) master(s *section) (playlist, error) {
 	return p, nil
 }
 
-func (p playlist) checkIndexes() error {
+func (p playlist) hasVideoIndex() bool {
+	return slices.ContainsFunc(p.props, func(prop record) bool {
+		return prop.kind() == 52 && len(prop) >= 28 && prop.num(24) == 29
+	})
+}
+
+func (p playlist) checkIndexes(extended bool) error {
 	count := len(p.entries)
+	indexes := make(map[int]bool)
 	for _, prop := range p.props {
 		switch prop.kind() {
 		case 52:
 			if len(prop) != 72+4*count || prop.num(28) != count {
 				return errors.New("invalid playlist index")
 			}
+			kind := prop.num(24)
+			standard := slices.Contains([]int{3, 4, 5, 7, 18}, kind)
+			video := extended && slices.Contains([]int{29, 30, 31, 35, 36}, kind)
+			if !standard && !video {
+				return fmt.Errorf("%w master sort field %d", ErrUnsupported, kind)
+			}
+			indexes[kind] = true
 			used := make([]bool, count)
 			for i := range count {
 				pos := prop.num(72 + i*4)
@@ -121,6 +132,22 @@ func (p playlist) checkIndexes() error {
 			if len(prop) < 40 || (len(prop)-40)%12 != 0 || prop.num(28) != (len(prop)-40)/12 {
 				return errors.New("invalid playlist letter index")
 			}
+			start := 0
+			for i := 40; i < len(prop); i += 12 {
+				n := prop.num(i + 8)
+				if prop.num(i+4) != start || n > count-start {
+					return errors.New("invalid playlist letter range")
+				}
+				start += n
+			}
+			if start != count {
+				return errors.New("incomplete playlist letter index")
+			}
+		}
+	}
+	for _, prop := range p.props {
+		if prop.kind() == 53 && !indexes[prop.num(24)] {
+			return errors.New("missing playlist sort index")
 		}
 	}
 	return nil
@@ -128,7 +155,7 @@ func (p playlist) checkIndexes() error {
 
 func (t Track) sortField(kind int) string {
 	switch kind {
-	case 3:
+	case 3, 29, 30, 31:
 		return t.Title
 	case 4:
 		return t.Album
@@ -142,10 +169,7 @@ func (t Track) sortField(kind int) string {
 	return ""
 }
 
-func sortIndex(tracks []Track, kind int, original, previousGroups record) (record, record, error) {
-	if !slices.Contains([]int{3, 4, 5, 7, 18}, kind) {
-		return nil, nil, fmt.Errorf("unsupported master sort field %d", kind)
-	}
+func sortIndex(tracks []Track, kind int, original, previousGroups record) (record, record) {
 	existing := 0
 	if original != nil {
 		existing = original.num(28)
@@ -154,6 +178,9 @@ func sortIndex(tracks []Track, kind int, original, previousGroups record) (recor
 	initials := make([]rune, len(tracks))
 	for i, t := range tracks {
 		keys[i] = strings.ToUpper(strings.TrimSpace(t.sortField(kind)))
+		if kind == 29 {
+			continue
+		}
 		first, _ := utf8.DecodeRuneInString(keys[i])
 		if first > 65535 || !unicode.IsLetter(first) {
 			first = '0'
@@ -163,12 +190,9 @@ func sortIndex(tracks []Track, kind int, original, previousGroups record) (recor
 	type span struct{ start, count int }
 	groups := make(map[rune]span)
 	if previousGroups != nil {
-		start := 0
 		for i := 40; i < len(previousGroups); i += 12 {
+			start := previousGroups.num(i + 4)
 			n := previousGroups.num(i + 8)
-			if previousGroups.num(i+4) != start || n > existing-start {
-				return nil, nil, errors.New("invalid playlist letter range")
-			}
 			initial := rune(previousGroups.num(i))
 			if n > groups[initial].count {
 				groups[initial] = span{start, n}
@@ -176,10 +200,6 @@ func sortIndex(tracks []Track, kind int, original, previousGroups record) (recor
 			for j := start; j < start+n; j++ {
 				initials[original.num(72+4*j)] = initial
 			}
-			start += n
-		}
-		if start != existing {
-			return nil, nil, errors.New("incomplete playlist letter index")
 		}
 	}
 	compare := func(i, j int) int {
@@ -187,7 +207,7 @@ func sortIndex(tracks []Track, kind int, original, previousGroups record) (recor
 		if n := cmp.Compare(keys[i], keys[j]); n != 0 {
 			return n
 		}
-		if kind == 3 || kind == 18 {
+		if kind == 3 || kind == 18 || kind >= 29 {
 			return 0
 		}
 		if kind == 7 {
@@ -223,8 +243,7 @@ func sortIndex(tracks []Track, kind int, original, previousGroups record) (recor
 		order = append(order, old)
 	}
 	order = append(order, pending...)
-	index, letters := encodeSortIndex(kind, original, order, initials)
-	return index, letters, nil
+	return encodeSortIndex(kind, original, order, initials)
 }
 
 func encodeSortIndex(kind int, original record, order []int, initials []rune) (record, record) {
@@ -244,7 +263,7 @@ func encodeSortIndex(kind int, original record, order []int, initials []rune) (r
 	for i, pos := range order {
 		index.put(72+4*i, pos)
 		first := initials[pos]
-		if first != previous {
+		if i == 0 || first != previous {
 			letters = append(letters, make([]byte, 12)...)
 			letters.put(len(letters)-12, int(first))
 			letters.put(len(letters)-8, i)
@@ -256,7 +275,26 @@ func encodeSortIndex(kind int, original record, order []int, initials []rune) (r
 	return index.complete(), letters.complete()
 }
 
-func (p playlist) extend(s *section, tracks, added []Track) error {
+func playlistEntries(tracks []record, extended bool) []record {
+	entries := make([]record, len(tracks))
+	for i, track := range tracks {
+		item := newRecord("mhip", 76)
+		item.put(12, 1)
+		item.put(24, track.num(16))
+		if extended {
+			copy(item[44:52], track[112:120])
+			randomID(item, 60)
+		}
+		pos := newRecord("mhod", 24)
+		pos = append(pos, make([]byte, 20)...)
+		pos.put(12, 100)
+		item = append(item, pos.complete()...)
+		entries[i] = item.complete()
+	}
+	return entries
+}
+
+func (p playlist) extend(s *section, tracks []Track, added []record, extended bool) {
 	r := slices.Clone(s.items[p.index].header())
 	r.put(16, len(tracks))
 	count := len(p.props)
@@ -271,11 +309,7 @@ func (p playlist) extend(s *section, tracks, added []Track) error {
 	for _, prop := range p.props {
 		if prop.kind() == 52 {
 			kind := prop.num(24)
-			idx, letters, err := sortIndex(tracks, kind, prop, oldGroups[kind])
-			if err != nil {
-				return err
-			}
-			indexes[kind], groups[kind] = idx, letters
+			indexes[kind], groups[kind] = sortIndex(tracks, kind, prop, oldGroups[kind])
 		}
 	}
 	for _, prop := range p.props {
@@ -284,40 +318,37 @@ func (p playlist) extend(s *section, tracks, added []Track) error {
 			prop = indexes[prop.num(24)]
 		case 53:
 			next := groups[prop.num(24)]
-			if next == nil {
-				return errors.New("missing playlist sort index")
-			}
 			copy(next[32:40], prop[32:40])
 			prop = next
 		}
 		r = append(r, prop...)
 	}
-	if len(indexes) == 0 && len(p.entries) == 0 {
+	if !extended && len(indexes) == 0 && len(p.entries) == 0 {
 		for _, kind := range []int{3, 5, 4, 7, 18} {
-			index, letters, err := sortIndex(tracks, kind, nil, nil)
-			if err != nil {
-				return err
-			}
+			index, letters := sortIndex(tracks, kind, nil, nil)
 			r = append(r, index...)
 			r = append(r, letters...)
 			count += 2
 		}
 	}
 	r.put(12, count)
+	position := len(p.entries)
+	entryID := 0
 	for _, e := range p.entries {
 		r = append(r, e...)
+		if extended {
+			entryID = max(entryID, e.num(20))
+			if len(e.body()) >= 28 {
+				position = max(position, e.body().num(24)+1)
+			}
+		}
 	}
-	for i, t := range added {
-		item := newRecord("mhip", 76)
-		item.put(12, 1)
-		item.put(24, t.id)
-		pos := newRecord("mhod", 24)
-		pos = append(pos, make([]byte, 20)...)
-		pos.put(12, 100)
-		pos.put(24, len(p.entries)+i)
-		item = append(item, pos.complete()...)
-		r = append(r, item.complete()...)
+	for i, item := range added {
+		if extended {
+			item.put(20, entryID+i+1)
+		}
+		item.body().put(24, position+i)
+		r = append(r, item...)
 	}
 	s.items[p.index] = r.complete()
-	return nil
 }

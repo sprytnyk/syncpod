@@ -5,6 +5,8 @@ import (
 	"os"
 	"slices"
 	"testing"
+
+	"syncpod/internal/music"
 )
 
 func fixture(t *testing.T, name string) record {
@@ -103,7 +105,7 @@ func TestAppend(t *testing.T) {
 				t.Fatal("reference database was parsed incorrectly")
 			}
 			first := Track{
-				Tags: Tags{
+				Tags: music.Tags{
 					Artist: "Alpha", Title: "Пісня 🎸", Album: "Other", Genre: "Pop",
 					Disc: 2, Year: 2005, Number: 12, Rate: 44100, Bitrate: 192,
 					Duration: 76543, Size: 1234567,
@@ -158,7 +160,7 @@ func TestUpdateWithoutOptionalSections(t *testing.T) {
 		db.sections[kind].raw.put(12, kind+100)
 	}
 	db = parse(t, data)
-	added := []Track{{Path: ":iPod_Control:Music:F00:NEW.MP3", Tags: Tags{Artist: "New", Album: "Album"}}}
+	added := []Track{{Path: ":iPod_Control:Music:F00:NEW.MP3", Tags: music.Tags{Artist: "New", Album: "Album"}}}
 	next, err := db.Update(added)
 	must(t, err)
 	assertPreserved(t, data, next, added)
@@ -185,13 +187,15 @@ func TestUpdateRejectsDamagedRecords(t *testing.T) {
 		{"artist name encoding", func(db *Database) { db.sections[8].items[0].body().put(24, 99) }},
 		{"playlist properties", func(db *Database) { db.sections[2].items[1].put(12, 999) }},
 		{"playlist entries", func(db *Database) { db.sections[3].items[1].put(16, 999) }},
-		{"exhausted catalog IDs", func(db *Database) { db.sections[4].items[0].put(16, 0xffffffff) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			data := fixture(t, "playlist")
 			tc.damage(parse(t, data))
 			db := parse(t, data)
 			before := slices.Clone(data)
+			if db.ValidateForSync() == nil {
+				t.Fatal("accepted damaged records before sync")
+			}
 			if _, err := db.Update([]Track{{Path: ":new.mp3"}}); err == nil {
 				t.Fatal("accepted damaged database")
 			}
@@ -199,6 +203,19 @@ func TestUpdateRejectsDamagedRecords(t *testing.T) {
 				t.Fatal("failed update modified the input")
 			}
 		})
+	}
+}
+
+func TestUpdateRejectsExhaustedCatalogIDs(t *testing.T) {
+	data := fixture(t, "playlist")
+	parse(t, data).sections[4].items[0].put(16, 0xffffffff)
+	db := parse(t, data)
+	before := slices.Clone(data)
+	if _, err := db.Update([]Track{{Path: ":new.mp3"}}); err == nil {
+		t.Fatal("accepted exhausted catalog IDs")
+	}
+	if !bytes.Equal(data, before) {
+		t.Fatal("failed update modified the input")
 	}
 }
 
@@ -224,9 +241,16 @@ func TestMasterPlaylistIndexes(t *testing.T) {
 					t.Fatal("accepted invalid index length")
 				}
 				prop.put(28, prop.num(28)-1)
+				if tc.kind == 53 {
+					prop.put(44, 1)
+					if _, err := Parse(data); err == nil {
+						t.Fatal("accepted invalid letter range")
+					}
+					prop.put(44, 0)
+				}
 				prop.put(24, 999)
-				if _, err := parse(t, data).Update([]Track{{Path: ":new.mp3"}}); err == nil {
-					t.Fatal("rewrote an unsupported index")
+				if _, err := Parse(data); err == nil {
+					t.Fatal("accepted an unsupported index")
 				}
 				return
 			}
@@ -235,12 +259,27 @@ func TestMasterPlaylistIndexes(t *testing.T) {
 	}
 }
 
+func TestLegacyLayoutPreservesVersion(t *testing.T) {
+	for _, version := range []int{40, 47, 99, 117} {
+		data := fixture(t, "playlist")
+		data.put(16, version)
+		db := parse(t, data)
+		added := []Track{{Path: ":iPod_Control:Music:F00:A.MP3"}}
+		out, err := db.Update(added)
+		must(t, err)
+		assertPreserved(t, data, out, added)
+		next := parse(t, out)
+		if next.Version() != version || next.sections[1].items[len(db.Tracks)].num(4) != 584 {
+			t.Fatalf("changed legacy layout or version for v%d", version)
+		}
+	}
+}
+
 func TestBrokenDatabase(t *testing.T) {
 	for _, test := range []struct {
 		name          string
 		offset, value int
 	}{
-		{"version", 16, 99},
 		{"root size", 8, 244},
 		{"section count", 20, 1000},
 		{"section length", 252, 0},
@@ -273,7 +312,7 @@ func FuzzDatabase(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if db, err := Parse(b); err == nil {
-			_, _ = db.Update([]Track{{Path: ":iPod_Control:Music:F00:AAA.MP3", Tags: Tags{Artist: "A", Title: "B"}}})
+			_, _ = db.Update([]Track{{Path: ":iPod_Control:Music:F00:AAA.MP3", Tags: music.Tags{Artist: "A", Title: "B"}}})
 		}
 	})
 }
@@ -282,7 +321,7 @@ func TestMP3Music(t *testing.T) {
 	db := parse(t, fixture(t, "playlist"))
 	out, err := db.Update([]Track{
 		{Path: ":iPod_Control:Music:F00:CBR.MP3"},
-		{Path: ":iPod_Control:Music:F00:VBR.MP3", Tags: Tags{VBR: true}},
+		{Path: ":iPod_Control:Music:F00:VBR.MP3", Tags: music.Tags{VBR: true}},
 	})
 	must(t, err)
 	updated := parse(t, out)
@@ -301,18 +340,16 @@ func TestMP3Music(t *testing.T) {
 
 func TestArtistIndexUsesExistingLetters(t *testing.T) {
 	tracks := []Track{
-		{Tags: Tags{Artist: "1975"}},
-		{Tags: Tags{Artist: "Alpha"}},
-		{Tags: Tags{Artist: "Jack"}},
-		{Tags: Tags{Artist: "June"}},
-		{Tags: Tags{Artist: "Action"}},
-		{Tags: Tags{Artist: "Jon"}},
+		{Tags: music.Tags{Artist: "1975"}},
+		{Tags: music.Tags{Artist: "Alpha"}},
+		{Tags: music.Tags{Artist: "Jack"}},
+		{Tags: music.Tags{Artist: "June"}},
+		{Tags: music.Tags{Artist: "Action"}},
+		{Tags: music.Tags{Artist: "Jon"}},
 	}
-	index, groups, err := sortIndex(tracks[:4], 5, nil, nil)
-	must(t, err)
+	index, groups := sortIndex(tracks[:4], 5, nil, nil)
 	tracks[0].Artist = "The 1975"
-	next, letters, err := sortIndex(tracks, 5, index, groups)
-	must(t, err)
+	next, letters := sortIndex(tracks, 5, index, groups)
 	for i, want := range []int{0, 4, 1, 2, 5, 3} {
 		if got := next.num(72 + i*4); got != want {
 			t.Fatalf("at %d got track %d, want %d", i, got, want)

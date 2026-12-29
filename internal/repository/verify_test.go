@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -17,15 +16,20 @@ import (
 	"syncpod/internal/service"
 )
 
-func TestInterruptedVerification(t *testing.T) {
+func TestInterruptedTransfer(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
+		action service.Action
 		stopAt int
 		want   error
 	}{
-		{"cancel during verification", 0, context.Canceled},
-		{"cannot report start", 0, io.ErrClosedPipe},
-		{"cannot report completion", 2, io.ErrClosedPipe},
+		{"cancel during verification", service.Verified, 0, context.Canceled},
+		{"cannot report start", service.Verified, 0, io.ErrClosedPipe},
+		{"cannot report completion", service.Verified, 2, io.ErrClosedPipe},
+		{"cancel after first rename", service.Finalizing, 1, context.Canceled},
+		{"cannot report first rename", service.Finalizing, 1, io.ErrClosedPipe},
+		{"cannot report directory sync", service.SyncingDirectories, 0, io.ErrClosedPipe},
+		{"cannot report database update", service.UpdatingDatabase, 0, io.ErrClosedPipe},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source, dir := testMusic(t), newDevice(t)
@@ -33,7 +37,7 @@ func TestInterruptedVerification(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			_, err := p.install(ctx, true, func(action service.Action, done int) error {
-				if action != service.Verified || done != tc.stopAt {
+				if action != tc.action || done != tc.stopAt {
 					return nil
 				}
 				if tc.want == context.Canceled {
@@ -49,7 +53,7 @@ func TestInterruptedVerification(t *testing.T) {
 			must(t, verifyFile(dir, databasePath, p.original))
 			must(t, verifyFile(dir, backupName(p.original), p.original))
 			for _, target := range p.targets {
-				if _, err := dir.Stat(trackPath(target)); !errors.Is(err, fs.ErrNotExist) {
+				if _, err := dir.Stat(target.Path); !errors.Is(err, fs.ErrNotExist) {
 					t.Fatalf("unexpected published track %s: %v", target.Path, err)
 				}
 			}
@@ -60,7 +64,6 @@ func TestInterruptedVerification(t *testing.T) {
 func TestVerifyBeforeCommit(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	must(t, source.WriteFile("Long.mp3", testMP3Frames(1200), 0600))
 	var out bytes.Buffer
 	mustSync(t, source, dir, &out, io.Discard, "-n", "--verify")
@@ -69,7 +72,9 @@ func TestVerifyBeforeCommit(t *testing.T) {
 	}
 	out.Reset()
 	mustSync(t, source, dir, &out, io.Discard, "--verify")
-	if !strings.Contains(out.String(), "Copied 3/3\nVerified 0/3") || !strings.Contains(out.String(), "Verified 3/3\nAdded 3") {
+	progress := transferStats.ReplaceAllString(out.String(), " ...")
+	if !strings.Contains(progress, "Copied 3/3 ...\nVerified 0/3") || !strings.Contains(progress, "Verified 3/3 ...\nFinalizing tracks... 0/3 (0%)") ||
+		!strings.HasSuffix(progress, "Saving track cache...\nAdded 3 tracks.\n") {
 		t.Fatal(out.String())
 	}
 	data, err := load(dir)
@@ -116,12 +121,12 @@ func TestCorruptCopyStopsCommit(t *testing.T) {
 	}
 	must(t, verifyFile(dir, databasePath, original))
 	must(t, verifyFile(dir, backupName(original), original))
-	for _, name := range []string{cachePath, songTempDir, trackPath(targets[0]), trackPath(targets[1])} {
+	assertNoStaging(t, dir)
+	for _, name := range []string{cachePath, targets[0].Path, targets[1].Path} {
 		if _, err := dir.Stat(name); !os.IsNotExist(err) {
 			t.Fatalf("left %s after verification failure", name)
 		}
 	}
-	must(t, source.Remove("bad.mp3"))
 	mustSync(t, source, dir, io.Discard, io.Discard, "--verify")
 	files, err := fs.ReadDir(dir.FS(), musicDir+"/F00")
 	must(t, err)
@@ -131,18 +136,18 @@ func TestCorruptCopyStopsCommit(t *testing.T) {
 	for i, target := range targets {
 		data, err := source.ReadFile(p.songs[i].Source)
 		must(t, err)
-		must(t, verifyFile(dir, trackPath(target), data))
+		must(t, verifyFile(dir, target.Path, data))
 	}
 }
 
 func TestReusedFileChangedBeforeCommit(t *testing.T) {
 	source, dir := testMusic(t), newDevice(t)
 	p := testInstallation(t, source, dir)
-	path := trackPath(p.targets[0])
+	path := p.targets[0].Path
 	data, err := source.ReadFile(p.songs[0].Source)
 	must(t, err)
 	must(t, dir.WriteFile(path, data, 0600))
-	p, err = p.library.newInstallation(p.songs)
+	p, err = loadLibrary(t, source, dir).newInstallation(p.songs)
 	must(t, err)
 	data[100]++
 	_, err = p.install(t.Context(), false, func(action service.Action, _ int) error {
@@ -158,36 +163,37 @@ func TestReusedFileChangedBeforeCommit(t *testing.T) {
 	}
 	must(t, verifyFile(dir, databasePath, p.original))
 	must(t, verifyFile(dir, path, data))
-	if _, err := dir.Stat(trackPath(p.targets[1])); !os.IsNotExist(err) {
+	if _, err := dir.Stat(p.targets[1].Path); !os.IsNotExist(err) {
 		t.Fatal("new copy survived rollback")
 	}
 }
 
 func TestCachedDeviceTracks(t *testing.T) {
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	mustSync(t, source, dir, io.Discard, io.Discard)
 	data, err := load(dir)
 	must(t, err)
 	db, err := itunesdb.Parse(data)
 	must(t, err)
-	check := func(skipped, added int, dirty bool) {
+	check := func(want string, dirty bool) {
 		t.Helper()
-		lib, err := openTestLibrary(source.Name(), dir.Name())
-		must(t, err)
-		app := controller.New(service.New(func(string, string) (service.Repository, error) {
+		var cache *trackCache
+		open := func(src, device *os.Root) (service.Backend, error) {
+			lib := loadLibrary(t, src, device)
+			cache = lib.cache
 			return lib, nil
-		}), "test")
+		}
+		backends := Backends{ITunesDB: open}
+		app := controller.New(service.New(backends.openTest), "test")
 		var out bytes.Buffer
-		code := app.Run(t.Context(), []string{"-n", source.Name(), dir.Name()}, &out, &out)
-		want := fmt.Sprintf("%d, skipped %d, failed 0", added, skipped)
-		if code != 0 || !strings.Contains(out.String(), want) || lib.(*library).cache.dirty != dirty {
+		code := app.Run(t.Context(), []string{"-n", source.Name(), dir.Name()}, nil, &out, &out)
+		if code != 0 || !strings.Contains(out.String(), want) || cache.dirty != dirty {
 			t.Fatalf("expected %s, cache changed=%v, got %s", want, dirty, out.String())
 		}
 	}
-	check(2, 0, false)
+	check("Would add 0 tracks, skip 2 duplicates.", false)
 	must(t, source.Rename("Band - Two.MP3", "Renamed.mp3"))
-	check(2, 0, false)
+	check("Would add 0 tracks, skip 2 duplicates.", false)
 	if len(loadCache(dir, []byte("another database")).files) != 0 {
 		t.Fatal("reused cache for another database")
 	}
@@ -195,11 +201,11 @@ func TestCachedDeviceTracks(t *testing.T) {
 	must(t, err)
 	broken[len(cacheHeader)] ^= 1
 	must(t, dir.WriteFile(cachePath, broken, 0600))
-	check(2, 0, true)
+	check("Would add 0 tracks, skip 2 duplicates.", true)
 	mustSync(t, source, dir, io.Discard, io.Discard, "-n")
 	must(t, verifyFile(dir, cachePath, broken))
 	mustSync(t, source, dir, io.Discard, io.Discard)
-	check(2, 0, false)
+	check("Would add 0 tracks, skip 2 duplicates.", false)
 	path := trackPath(db.Tracks[3])
 	file, err := dir.ReadFile(path)
 	must(t, err)
@@ -207,12 +213,12 @@ func TestCachedDeviceTracks(t *testing.T) {
 	must(t, dir.WriteFile(path, file, 0600))
 	past := time.Now().Add(-time.Hour)
 	must(t, dir.Chtimes(path, past, past))
-	check(1, 1, true)
+	check("Would add 1 track, skip 1 duplicate.", true)
 }
 
 func TestUnrelatedCacheFile(t *testing.T) {
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
+	must(t, dir.Mkdir(syncpodDir, 0700))
 	other := []byte("unrelated")
 	must(t, dir.WriteFile(cachePath, other, 0600))
 	var warnings bytes.Buffer
@@ -224,8 +230,7 @@ func TestUnrelatedCacheFile(t *testing.T) {
 }
 
 func TestDeviceErrorBoundsBackupsAndKeepsCache(t *testing.T) {
-	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
+	source, dir := testMusic(t), deviceWithDatabase(t, "empty.itdb")
 	before, err := load(dir)
 	must(t, err)
 	mustSync(t, source, dir, io.Discard, io.Discard)
@@ -233,7 +238,7 @@ func TestDeviceErrorBoundsBackupsAndKeepsCache(t *testing.T) {
 	must(t, err)
 	db, err := itunesdb.Parse(data)
 	must(t, err)
-	missing := trackPath(db.Tracks[3])
+	missing := trackPath(db.Tracks[0])
 	content, err := dir.ReadFile(missing)
 	must(t, err)
 	must(t, dir.Remove(missing))
@@ -243,10 +248,9 @@ func TestDeviceErrorBoundsBackupsAndKeepsCache(t *testing.T) {
 			t.Fatalf("expected a device error, got exit code %d", code)
 		}
 		must(t, verifyFile(dir, backupName(before), before))
-		must(t, verifyFile(dir, backupName(data), data))
-		backups, err := fs.Glob(dir.FS(), databasePath+".*.bak")
+		backups, err := fs.Glob(dir.FS(), databaseBase+".*.bak")
 		must(t, err)
-		if len(backups) != 2 {
+		if len(backups) != 1 {
 			t.Fatalf("sync %d left %d backups", i+1, len(backups))
 		}
 		data, err = load(dir)
@@ -257,7 +261,7 @@ func TestDeviceErrorBoundsBackupsAndKeepsCache(t *testing.T) {
 		if _, ok := cache.files[missing]; ok {
 			t.Fatal("cached a missing track")
 		}
-		for _, track := range db.Tracks[4:] {
+		for _, track := range db.Tracks[1:] {
 			path := trackPath(track)
 			info, err := dir.Stat(path)
 			must(t, err)
@@ -269,7 +273,7 @@ func TestDeviceErrorBoundsBackupsAndKeepsCache(t *testing.T) {
 	must(t, dir.WriteFile(missing, content, 0600))
 	must(t, source.WriteFile("New.mp3", testMP3Frames(130), 0600))
 	mustSync(t, source, dir, io.Discard, io.Discard)
-	backups, err := fs.Glob(dir.FS(), databasePath+".*.bak")
+	backups, err := fs.Glob(dir.FS(), databaseBase+".*.bak")
 	must(t, err)
 	if len(backups) != 1 || backups[0] != backupName(data) {
 		t.Fatalf("unexpected backups after recovery: %v", backups)

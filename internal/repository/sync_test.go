@@ -10,12 +10,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"syncpod/internal/controller"
 	"syncpod/internal/itunesdb"
+	"syncpod/internal/music"
 	"syncpod/internal/service"
 )
 
@@ -46,31 +48,55 @@ func testMusic(t *testing.T) *os.Root {
 	t.Cleanup(func() { source.Close() })
 	must(t, source.WriteFile("Artist - Пісня.mp3", testMP3Frames(100), 0600))
 	must(t, source.WriteFile("Band - Two.MP3", testMP3Frames(110), 0600))
+	return source
+}
+
+func testMusicWithBadMP3(t *testing.T) *os.Root {
+	t.Helper()
+	source := testMusic(t)
 	must(t, source.WriteFile("bad.mp3", []byte("invalid"), 0600))
 	return source
 }
 
 func newDevice(t *testing.T) *os.Root {
+	return deviceWithDatabase(t, "playlist.itdb")
+}
+
+func deviceWithDatabase(t *testing.T, fixture string) *os.Root {
 	t.Helper()
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp)
 	dir, err := os.OpenRoot(t.TempDir())
 	must(t, err)
 	t.Cleanup(func() { dir.Close() })
 	must(t, dir.MkdirAll(itunesDir, 0700))
 	must(t, dir.MkdirAll(musicDir+"/F00", 0700))
-	fixture, err := os.ReadFile("../itunesdb/testdata/playlist.itdb")
+	data, err := os.ReadFile("../itunesdb/testdata/" + fixture)
 	must(t, err)
-	must(t, dir.WriteFile(databasePath, fixture, 0600))
+	must(t, dir.WriteFile(databasePath, data, 0600))
 	return dir
 }
 
-func openTestLibrary(source, mount string) (service.Repository, error) {
-	return openLibrary(source, mount, os.OpenRoot)
+func (b Backends) openTest(source, mount string, checking func() error) (service.Repository, error) {
+	return b.open(source, mount, os.OpenRoot, checking)
+}
+
+func loadLibrary(t *testing.T, source, dir *os.Root) *itunesLibrary {
+	t.Helper()
+	backend, err := OpenITunesDB(source, dir)
+	must(t, err)
+	return backend.(*itunesLibrary)
+}
+
+func testCLI() *controller.Controller {
+	backends := Backends{ITunesDB: OpenITunesDB, Shuffle: OpenShuffle}
+	return controller.New(service.New(backends.openTest), "test")
 }
 
 func runSync(t *testing.T, source, dir *os.Root, out, stderr io.Writer, flags ...string) int {
 	t.Helper()
-	app := controller.New(service.New(openTestLibrary), "test")
-	return app.Run(t.Context(), append(flags, source.Name(), dir.Name()), out, stderr)
+	return testCLI().Run(t.Context(), append(flags, source.Name(), dir.Name()), nil, out, stderr)
 }
 
 func mustSync(t *testing.T, source, dir *os.Root, out, stderr io.Writer, flags ...string) {
@@ -83,15 +109,16 @@ func mustSync(t *testing.T, source, dir *os.Root, out, stderr io.Writer, flags .
 
 func testInstallation(t *testing.T, source, dir *os.Root) *installation {
 	t.Helper()
-	lib, err := loadLibrary(source, dir)
-	must(t, err)
+	lib := loadLibrary(t, source, dir)
+	repo := repository{Backend: lib, source: source, dir: dir}
 	var songs []service.Song
-	must(t, lib.WalkSource(t.Context(), func(s service.Song, err error) {
-		if s.Source != "bad.mp3" {
-			must(t, err)
-			songs = append(songs, s)
-		}
-	}))
+	paths, err := repo.SourcePaths(t.Context())
+	must(t, err)
+	for _, path := range paths {
+		s, err := repo.ReadSource(path)
+		must(t, err)
+		songs = append(songs, s)
+	}
 	p, err := lib.newInstallation(songs)
 	must(t, err)
 	return p
@@ -103,13 +130,10 @@ func (shortWriter) Write([]byte) (int, error) {
 	return 3, io.ErrShortWrite
 }
 
-type brokenPipe struct {
-	writes int
-}
+type brokenPipe struct{}
 
-func (w *brokenPipe) Write(data []byte) (int, error) {
-	w.writes++
-	if w.writes > 1 {
+func (*brokenPipe) Write(data []byte) (int, error) {
+	if bytes.Contains(data, []byte("1/2")) {
 		return 0, io.ErrClosedPipe
 	}
 	return len(data), nil
@@ -117,7 +141,6 @@ func (w *brokenPipe) Write(data []byte) (int, error) {
 
 func TestProgressFailureRollsBack(t *testing.T) {
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	original, err := load(dir)
 	must(t, err)
 	var stderr bytes.Buffer
@@ -149,8 +172,10 @@ func TestHashShortWrite(t *testing.T) {
 
 func assertNoStaging(t *testing.T, dir *os.Root) {
 	t.Helper()
-	if _, err := dir.Lstat(songTempDir); !os.IsNotExist(err) {
-		t.Fatalf("expected temporary directory to be gone, got %v", err)
+	temps, err := fs.Glob(dir.FS(), syncpodDir+"/*.tmp")
+	must(t, err)
+	if len(temps) != 0 {
+		t.Fatalf("unexpected temporary files: %v", temps)
 	}
 }
 
@@ -167,14 +192,14 @@ func TestInterruptedInstall(t *testing.T) {
 			existing := []byte("existing")
 			switch mode {
 			case "bad backup":
-				backup, err := backupDatabase(dir, original)
+				backup, err := backupDatabase(dir, original, nil)
 				must(t, err)
 				must(t, dir.WriteFile(backup, existing, 0600))
 			case "collision":
-				must(t, dir.WriteFile(trackPath(targets[1]), existing, 0600))
-				other, err := p.library.newInstallation(p.songs)
+				must(t, dir.WriteFile(targets[1].Path, existing, 0600))
+				other, err := loadLibrary(t, source, dir).newInstallation(p.songs)
 				must(t, err)
-				if trackPath(other.targets[1]) == trackPath(targets[1]) {
+				if other.targets[1].Path == targets[1].Path {
 					t.Fatal("filename conflict")
 				}
 			case "source changed":
@@ -201,9 +226,9 @@ func TestInterruptedInstall(t *testing.T) {
 				must(t, verifyFile(dir, databasePath, original))
 			}
 			if mode == "collision" {
-				must(t, verifyFile(dir, trackPath(targets[1]), existing))
+				must(t, verifyFile(dir, targets[1].Path, existing))
 			}
-			if _, err = dir.Stat(trackPath(targets[0])); !errors.Is(err, fs.ErrNotExist) {
+			if _, err = dir.Stat(targets[0].Path); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatal("incomplete copy left behind")
 			}
 		})
@@ -239,14 +264,13 @@ func (r disconnectReader) Read([]byte) (int, error) {
 
 func TestRetryAfterPartialCopy(t *testing.T) {
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	must(t, source.Remove("Band - Two.MP3"))
 	p := testInstallation(t, source, dir)
-	path := trackPath(p.targets[0])
+	path := p.targets[0].Path
 	data, err := source.ReadFile(p.songs[0].Source)
 	must(t, err)
 	partial := data[:len(data)/2]
-	must(t, dir.Mkdir(songTempDir, 0700))
+	must(t, dir.Mkdir(syncpodDir, 0700))
 	for range 2 {
 		device, err := os.OpenRoot(dir.Name())
 		must(t, err)
@@ -282,7 +306,6 @@ func TestRetryAfterPartialCopy(t *testing.T) {
 func TestRetryAfterDisconnect(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	for i := range 198 {
 		must(t, source.WriteFile(fmt.Sprintf("Song %03d.mp3", i), testMP3Frames(120+i), 0600))
 	}
@@ -308,15 +331,15 @@ func TestRetryAfterDisconnect(t *testing.T) {
 	must(t, verifyFile(dir, databasePath, original))
 	files, err := fs.Glob(dir.FS(), musicDir+"/F*/*.MP3")
 	must(t, err)
-	temps, err := fs.ReadDir(dir.FS(), songTempDir)
+	temps, err := fs.Glob(dir.FS(), stagedSongBase+".*.tmp")
 	must(t, err)
 	if len(files) != 0 || len(temps) != 100 || len(targets) != 200 {
 		t.Fatalf("interrupted with %d staged, %d published of %d", len(temps), len(files), len(targets))
 	}
-	path := trackPath(targets[0])
+	path := targets[0].Path
 	must(t, dir.Mkdir(musicDir+"/F02", 0700))
 	var out bytes.Buffer
-	mustSync(t, source, dir, &out, io.Discard, "-n")
+	mustSync(t, source, dir, &out, io.Discard, "-n", "--verbose")
 	if !strings.Contains(out.String(), "Would add "+p.songs[0].Source) || strings.Contains(out.String(), "Would reuse") {
 		t.Fatal(out.String())
 	}
@@ -331,7 +354,7 @@ func TestRetryAfterDisconnect(t *testing.T) {
 	must(t, err)
 	next, err := itunesdb.Parse(data)
 	must(t, err)
-	if len(next.Tracks) != len(p.db.Tracks)+200 || trackPath(next.Tracks[len(p.db.Tracks)]) != path {
+	if len(next.Tracks) != len(p.tracks)+200 || trackPath(next.Tracks[len(p.tracks)]) != path {
 		t.Fatal("did not register the new copies")
 	}
 	mustSync(t, source, dir, io.Discard, io.Discard)
@@ -346,19 +369,18 @@ func TestRetryAfterDisconnect(t *testing.T) {
 func TestRetryFromAlbumDirectory(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	must(t, source.Mkdir("Album", 0700))
 	for _, name := range []string{"Artist - Пісня.mp3", "Band - Two.MP3"} {
 		must(t, source.Rename(name, "Album/"+name))
 	}
 	p := testInstallation(t, source, dir)
-	path := trackPath(p.targets[0])
+	path := p.targets[0].Path
 	data, err := source.ReadFile(p.songs[0].Source)
 	must(t, err)
-	must(t, dir.Mkdir(songTempDir, 0700))
+	must(t, dir.Mkdir(syncpodDir, 0700))
 	staged, err := p.stageSongs(t.Context(), func(service.Action, int) error { return nil })
 	must(t, err)
-	must(t, publishSong(dir, staged[0].path, path))
+	must(t, publishNew(dir, staged[0].path, path))
 	album, err := source.OpenRoot("Album")
 	must(t, err)
 	defer album.Close()
@@ -368,8 +390,7 @@ func TestRetryFromAlbumDirectory(t *testing.T) {
 	if !strings.Contains(out.String(), "Reused 1/2") || !strings.Contains(out.String(), "Copied 2/2") {
 		t.Fatal(out.String())
 	}
-	lib, err := loadLibrary(album, dir)
-	must(t, err)
+	lib := loadLibrary(t, album, dir)
 	files, err := fs.Glob(dir.FS(), musicDir+"/F*/*.MP3")
 	must(t, err)
 	if len(files) != 2 || len(lib.db.Tracks) != 5 || trackPath(lib.db.Tracks[3]) != path {
@@ -380,12 +401,11 @@ func TestRetryFromAlbumDirectory(t *testing.T) {
 
 func TestRetryPreservesExistingFiles(t *testing.T) {
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	original, err := load(dir)
 	must(t, err)
 	p := testInstallation(t, source, dir)
 	first := p.targets
-	intact, changed := trackPath(first[0]), trackPath(first[1])
+	intact, changed := first[0].Path, first[1].Path
 	one, err := source.ReadFile(p.songs[0].Source)
 	must(t, err)
 	two, err := source.ReadFile(p.songs[1].Source)
@@ -393,10 +413,10 @@ func TestRetryPreservesExistingFiles(t *testing.T) {
 	two[100]++
 	must(t, dir.WriteFile(intact, one, 0600))
 	must(t, dir.WriteFile(changed, two, 0600))
-	p, err = p.library.newInstallation(p.songs)
+	p, err = loadLibrary(t, source, dir).newInstallation(p.songs)
 	must(t, err)
 	targets := p.targets
-	if trackPath(targets[0]) != intact || trackPath(targets[1]) == changed {
+	if targets[0].Path != intact || targets[1].Path == changed {
 		t.Fatal("failed to distinguish an intact copy from a changed one")
 	}
 	_, err = p.install(t.Context(), false, func(_ service.Action, i int) error {
@@ -411,7 +431,7 @@ func TestRetryPreservesExistingFiles(t *testing.T) {
 	must(t, verifyFile(dir, intact, one))
 	must(t, verifyFile(dir, changed, two))
 	must(t, verifyFile(dir, databasePath, original))
-	if _, err := dir.Stat(trackPath(targets[1])); !os.IsNotExist(err) {
+	if _, err := dir.Stat(targets[1].Path); !os.IsNotExist(err) {
 		t.Fatal("new copy survived rollback")
 	}
 }
@@ -419,20 +439,21 @@ func TestRetryPreservesExistingFiles(t *testing.T) {
 func TestDeviceChecks(t *testing.T) {
 	dir := newDevice(t)
 	source := testMusic(t)
+	backends := Backends{ITunesDB: OpenITunesDB, Shuffle: OpenShuffle}
 	for _, mount := range []string{"", dir.Name(), dir.Name() + "/missing"} {
-		if _, err := Open(source.Name(), mount); err == nil {
+		if _, err := backends.Open(source.Name(), mount, nil); err == nil {
 			t.Fatalf("accepted invalid mountpoint %q", mount)
 		}
 	}
-	if _, err := openTestLibrary(source.Name()+"/missing", dir.Name()); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := backends.openTest(source.Name()+"/missing", dir.Name(), nil); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("expected missing source, got %v", err)
 	}
 	must(t, dir.Remove(databasePath))
-	if _, err := openTestLibrary(source.Name(), dir.Name()); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := backends.openTest(source.Name(), dir.Name(), nil); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("expected missing database, got %v", err)
 	}
 	must(t, dir.WriteFile(databasePath, []byte("invalid"), 0600))
-	if _, err := openTestLibrary(source.Name(), dir.Name()); err == nil {
+	if _, err := backends.openTest(source.Name(), dir.Name(), nil); err == nil {
 		t.Fatal("invalid database accepted")
 	}
 	must(t, dir.WriteFile(itunesDir+"/iTunesCDB", nil, 0600))
@@ -505,7 +526,7 @@ func TestMetadata(t *testing.T) {
 			b = append(b, 0, 0, 0, byte(len(value)+1), 0, 0, 3)
 			b = append(b, value...)
 		}
-		var m itunesdb.Tags
+		var m music.Tags
 		readID3(&m, b, version, 0)
 		if m.Title != "Пісня 2" || m.Artist != "Музика" || m.Number != 7 || m.Year != 2012 || m.Album != "Album" {
 			t.Fatal(m)
@@ -516,9 +537,11 @@ func TestMetadata(t *testing.T) {
 	}
 }
 
+var transferStats = regexp.MustCompile(` (?:<0\.1|[0-9]+(?:\.[0-9])?) MB/s [0-9hm]+s`)
+
 func TestPreviewSyncAndRepeat(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	source, dir := testMusic(t), newDevice(t)
+	source, dir := testMusicWithBadMP3(t), newDevice(t)
 	must(t, source.MkdirAll("Band/Album", 0700))
 	must(t, source.Rename("Band - Two.MP3", "Band/Album/Band - Two.MP3"))
 	one, err := source.ReadFile("Artist - Пісня.mp3")
@@ -540,11 +563,17 @@ func TestPreviewSyncAndRepeat(t *testing.T) {
 		}
 		return out.String()
 	}
-	out := sync([]string{"-n", "--verbose"}, "Dry run: would add 2, skipped 1, failed 1")
-	if strings.Contains(out, "Copied") || !strings.Contains(out, "Band/Album/Band - Two.MP3") || !strings.Contains(out, "(duplicate)") {
+	out := sync([]string{"-n", "--verbose"}, "Dry run. Would add 2 tracks, skip 1 duplicate. 1 track failed.")
+	if !strings.HasPrefix(out, "Checking iPod database...\n") || !strings.Contains(out, "\nScanning MP3s... 0/4 (0%)\n") {
+		t.Fatal(out)
+	}
+	if strings.Contains(out, "Copied") || !strings.Contains(out, "Band/Album/Band - Two.MP3") || !strings.Contains(out, "Skipped Band/Artist - Пісня.mp3\n") {
 		t.Fatal(out)
 	}
 	must(t, verifyFile(dir, databasePath, original))
+	if _, err := dir.Lstat(syncpodDir); !os.IsNotExist(err) {
+		t.Fatalf("preview created the syncpod directory: %v", err)
+	}
 	for name, want := range map[string]int{itunesDir: 1, musicDir + "/F00": 0} {
 		files, err := fs.ReadDir(dir.FS(), name)
 		must(t, err)
@@ -552,16 +581,27 @@ func TestPreviewSyncAndRepeat(t *testing.T) {
 			t.Fatalf("preview changed %s", name)
 		}
 	}
-	out = sync(nil, "Added 2, skipped 1, failed 1")
-	if out != "Copied 0/2\nCopied 1/2\nCopied 2/2\nAdded 2, skipped 1, failed 1\n" {
+	out = sync(nil, "Added 2 tracks, skipped 1 duplicate. 1 track failed.")
+	if transferStats.ReplaceAllString(out, " ...") != "Checking iPod database...\nScanning MP3s... 0/4 (0%)\nScanning MP3s... 4/4 (100%)\n"+
+		"Copied 0/2\nCopied 1/2 ...\nCopied 2/2 ...\n"+
+		"Finalizing tracks... 0/2 (0%)\nFinalizing tracks... 2/2 (100%)\n"+
+		"Syncing music directories...\nUpdating iPod database...\nSaving track cache...\n"+
+		"Added 2 tracks, skipped 1 duplicate. 1 track failed.\n" {
 		t.Fatal(out)
 	}
-	backups, err := fs.Glob(dir.FS(), databasePath+".*.bak")
+	backups, err := fs.Glob(dir.FS(), databaseBase+".*.bak")
 	must(t, err)
 	if len(backups) != 1 {
 		t.Fatalf("unexpected backups: %v", backups)
 	}
 	must(t, verifyFile(dir, backups[0], original))
+	for name, want := range map[string]int{"iPod_Control/iTunes": 1, "iPod_Control/syncpod": 2} {
+		files, err := fs.ReadDir(dir.FS(), name)
+		must(t, err)
+		if len(files) != want {
+			t.Fatalf("unexpected contents of %s: %v", name, files)
+		}
+	}
 	updated, err := load(dir)
 	must(t, err)
 	db, err := itunesdb.Parse(updated)
@@ -574,7 +614,8 @@ func TestPreviewSyncAndRepeat(t *testing.T) {
 	}
 	must(t, verifyFile(dir, trackPath(db.Tracks[3]), one))
 	must(t, verifyFile(dir, trackPath(db.Tracks[4]), two))
-	if out = sync(nil, "Added 0, skipped 3, failed 1"); strings.Contains(out, "Copied") {
+	if out = sync(nil, "Added 0 tracks, skipped 3 duplicates. 1 track failed."); strings.Contains(out, "Copied") ||
+		strings.Contains(out, "Finalizing") || strings.Contains(out, "Saving track cache") {
 		t.Fatal(out)
 	}
 	must(t, verifyFile(dir, databasePath, updated))
@@ -583,11 +624,11 @@ func TestPreviewSyncAndRepeat(t *testing.T) {
 func TestVerboseProgress(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	var out bytes.Buffer
 	mustSync(t, source, dir, &out, &out, "--verbose")
-	for _, want := range []string{"Copied 0/2\n", "Copied 1/2 Artist - Пісня.mp3 -> " + musicDir, "Copied 2/2 Band - Two.MP3 -> " + musicDir} {
-		if !strings.Contains(out.String(), want) {
+	progress := transferStats.ReplaceAllString(out.String(), " ...")
+	for _, want := range []string{"Copied 0/2\n", "Copied 1/2 ... Artist - Пісня.mp3 to " + musicDir, "Copied 2/2 ... Band - Two.MP3 to " + musicDir} {
+		if !strings.Contains(progress, want) {
 			t.Fatalf("missing %q in %q", want, out.String())
 		}
 	}
@@ -596,7 +637,6 @@ func TestVerboseProgress(t *testing.T) {
 func TestDistinctTracksWithMatchingMetadata(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	must(t, source.Remove("Band - Two.MP3"))
 	name := "Artist - Пісня.mp3"
 	data, err := source.ReadFile(name)
@@ -607,7 +647,7 @@ func TestDistinctTracksWithMatchingMetadata(t *testing.T) {
 		must(t, source.WriteFile(album+"/"+name, data, 0600))
 		var out bytes.Buffer
 		mustSync(t, source, dir, &out, &out)
-		want := []string{"Added 2, skipped 0", "Added 1, skipped 2"}[i]
+		want := []string{"Added 2 tracks.", "Added 1 track, skipped 2 duplicates."}[i]
 		if !strings.Contains(out.String(), want) {
 			t.Fatal(out.String())
 		}
@@ -617,7 +657,6 @@ func TestDistinctTracksWithMatchingMetadata(t *testing.T) {
 func TestMissingDeviceTrack(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	var out bytes.Buffer
 	mustSync(t, source, dir, &out, &out)
 	data, err := load(dir)
@@ -628,21 +667,19 @@ func TestMissingDeviceTrack(t *testing.T) {
 	must(t, dir.Remove(path))
 	out.Reset()
 	code := runSync(t, source, dir, &out, &out)
-	if code != 1 || !strings.Contains(out.String(), path) || !strings.Contains(out.String(), "Added 0, skipped 1, failed 1") {
+	if code != 1 || !strings.Contains(out.String(), path) || !strings.Contains(out.String(), "Added 0 tracks, skipped 1 duplicate. 1 track failed.") {
 		t.Fatalf("exit=%d out=%q", code, out.String())
 	}
 	must(t, verifyFile(dir, databasePath, data))
 }
 
 func TestMissingTrackAfterRetag(t *testing.T) {
-	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
+	source, dir := testMusic(t), deviceWithDatabase(t, "empty.itdb")
 	before, err := load(dir)
 	must(t, err)
 	mustSync(t, source, dir, io.Discard, io.Discard)
-	lib, err := loadLibrary(source, dir)
-	must(t, err)
-	path := trackPath(lib.db.Tracks[3])
+	lib := loadLibrary(t, source, dir)
+	path := trackPath(lib.db.Tracks[0])
 	data, err := dir.ReadFile(path)
 	must(t, err)
 	must(t, dir.Remove(path))
@@ -650,21 +687,21 @@ func TestMissingTrackAfterRetag(t *testing.T) {
 	must(t, source.WriteFile("New.mp3", testMP3Frames(120), 0600))
 	var out, stderr bytes.Buffer
 	code := runSync(t, source, dir, &out, &stderr, "--verify")
-	if code != 1 || !strings.Contains(stderr.String(), path) || !strings.Contains(out.String(), "1, skipped 1, failed 1") {
+	if code != 1 || !strings.Contains(stderr.String(), path) || !strings.Contains(out.String(), "Added 1 track, skipped 1 duplicate. 1 track failed.") {
 		t.Fatalf("exit=%d out=%q stderr=%q", code, out.String(), stderr.String())
 	}
 	must(t, verifyFile(dir, backupName(before), before))
-	must(t, verifyFile(dir, backupName(lib.original), lib.original))
-	after, err := loadLibrary(source, dir)
-	must(t, err)
+	if _, err := dir.Lstat(backupName(lib.original)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected backup of incomplete library: %v", err)
+	}
+	after := loadLibrary(t, source, dir)
 	if len(after.db.Tracks) != len(lib.db.Tracks)+1 || after.db.Tracks[len(lib.db.Tracks)].Title != "New" {
 		t.Fatal("expected only the unrelated track to be added")
 	}
 }
 
 func TestMissingTrackWithAnotherMatchingRecording(t *testing.T) {
-	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
+	source, dir := testMusic(t), deviceWithDatabase(t, "empty.itdb")
 	must(t, source.Remove("Band - Two.MP3"))
 	name := "Artist - Пісня.mp3"
 	must(t, source.Mkdir("live", 0700))
@@ -672,15 +709,14 @@ func TestMissingTrackWithAnotherMatchingRecording(t *testing.T) {
 	before, err := load(dir)
 	must(t, err)
 	mustSync(t, source, dir, io.Discard, io.Discard)
-	lib, err := loadLibrary(source, dir)
-	must(t, err)
-	missing := trackPath(lib.db.Tracks[3])
+	lib := loadLibrary(t, source, dir)
+	missing := trackPath(lib.db.Tracks[0])
 	must(t, dir.Remove(missing))
 	must(t, source.Remove(name))
 	must(t, source.WriteFile("New.mp3", testMP3Frames(120), 0600))
 	var out, stderr bytes.Buffer
 	mustSync(t, source, dir, &out, &stderr)
-	if !strings.Contains(stderr.String(), missing) || !strings.Contains(out.String(), "1, skipped 1, failed 0") {
+	if !strings.Contains(stderr.String(), missing) || !strings.Contains(out.String(), "Added 1 track, skipped 1 duplicate.") {
 		t.Fatalf("out=%q stderr=%q", out.String(), stderr.String())
 	}
 	must(t, verifyFile(dir, backupName(before), before))
@@ -688,7 +724,6 @@ func TestMissingTrackWithAnotherMatchingRecording(t *testing.T) {
 
 func TestRenamedTrackAndMissingArtist(t *testing.T) {
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	must(t, source.Remove("Band - Two.MP3"))
 	must(t, source.Rename("Artist - Пісня.mp3", "a.mp3"))
 	data, err := source.ReadFile("a.mp3")
@@ -696,19 +731,18 @@ func TestRenamedTrackAndMissingArtist(t *testing.T) {
 	must(t, source.WriteFile("b.mp3", data, 0600))
 	var out bytes.Buffer
 	mustSync(t, source, dir, &out, io.Discard, "-n")
-	if !strings.Contains(out.String(), "1, skipped 1, failed 0") {
+	if !strings.Contains(out.String(), "Would add 1 track, skip 1 duplicate.") {
 		t.Fatal("renamed source was not skipped")
 	}
 	must(t, dir.WriteFile(musicDir+"/F00/OLD.MP3", data, 0600))
-	existing := itunesdb.Track{Path: ":iPod_Control:Music:F00:OLD.MP3", Tags: itunesdb.Tags{Title: "Original", Size: len(data)}}
-	lib, err := loadLibrary(source, dir)
-	must(t, err)
+	existing := itunesdb.Track{Path: ":iPod_Control:Music:F00:OLD.MP3", Tags: music.Tags{Title: "Original", Size: len(data)}}
+	lib := loadLibrary(t, source, dir)
 	data, err = lib.db.Update([]itunesdb.Track{existing})
 	must(t, err)
 	must(t, dir.WriteFile(databasePath, data, 0600))
 	out.Reset()
 	mustSync(t, source, dir, &out, io.Discard, "-n")
-	if !strings.Contains(out.String(), "0, skipped 2, failed 0") {
+	if !strings.Contains(out.String(), "Would add 0 tracks, skip 2 duplicates.") {
 		t.Fatal("missed identical device track without an artist")
 	}
 }
@@ -749,14 +783,13 @@ func TestAccentsAndSpacing(t *testing.T) {
 	write("b.mp3", "Bjork", "Cafe Noir")
 	var out bytes.Buffer
 	mustSync(t, source, dir, &out, io.Discard)
-	if !strings.Contains(out.String(), "Added 1, skipped 0") {
+	if !strings.Contains(out.String(), "Added 1 track.") {
 		t.Fatal("different recording skipped")
 	}
 }
 
 func TestRetaggedSongAndReservedPath(t *testing.T) {
 	source, dir := testMusic(t), newDevice(t)
-	must(t, source.Remove("bad.mp3"))
 	must(t, source.Remove("Band - Two.MP3"))
 	name := "Artist - Пісня.mp3"
 	audio, err := source.ReadFile(name)
@@ -791,7 +824,7 @@ func TestRetaggedSongAndReservedPath(t *testing.T) {
 }
 
 func TestScanSkipsDeviceAndSymlinks(t *testing.T) {
-	source := testMusic(t)
+	source := testMusicWithBadMP3(t)
 	must(t, source.Mkdir("iPod", 0700))
 	device, err := source.OpenRoot("iPod")
 	must(t, err)
@@ -802,17 +835,11 @@ func TestScanSkipsDeviceAndSymlinks(t *testing.T) {
 	if err := source.Symlink("iPod/Existing.mp3", "link.mp3"); err != nil {
 		t.Log(err)
 	}
-	lib := library{source: source, dir: device}
-	var songs, failed int
-	must(t, lib.WalkSource(t.Context(), func(_ service.Song, err error) {
-		if err != nil {
-			failed++
-		} else {
-			songs++
-		}
-	}))
-	if songs != 2 || failed != 1 {
-		t.Fatal("scanned the destination or a symlink")
+	lib := repository{source: source, dir: device}
+	paths, err := lib.SourcePaths(t.Context())
+	must(t, err)
+	if !slices.Equal(paths, []string{"Artist - Пісня.mp3", "Band - Two.MP3", "bad.mp3"}) {
+		t.Fatalf("unexpected source paths %q", paths)
 	}
 }
 
@@ -825,7 +852,7 @@ func TestNoNewMusic(t *testing.T) {
 	must(t, err)
 	var out bytes.Buffer
 	mustSync(t, source, dir, &out, &out)
-	if !strings.Contains(out.String(), "0, skipped 0, failed 0") {
+	if !strings.Contains(out.String(), "No MP3s found.\nNo new tracks.") {
 		t.Fatal(out.String())
 	}
 	must(t, verifyFile(dir, databasePath, original))

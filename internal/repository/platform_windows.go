@@ -8,6 +8,34 @@ import (
 	"unsafe"
 )
 
+const lockFlags = 0
+
+func userDataDir() (string, error) {
+	dir := os.Getenv("LOCALAPPDATA")
+	if !filepath.IsAbs(dir) {
+		return "", errors.New("LOCALAPPDATA must be an absolute path")
+	}
+	return dir, nil
+}
+
+func tryLock(file *os.File) error {
+	const (
+		failImmediately = 1
+		exclusiveLock   = 2
+		lockViolation   = syscall.Errno(33)
+	)
+	lock := syscall.NewLazyDLL("kernel32.dll").NewProc("LockFileEx")
+	var offset syscall.Overlapped
+	ok, _, err := lock.Call(file.Fd(), failImmediately|exclusiveLock, 0, 1, 0, uintptr(unsafe.Pointer(&offset)))
+	if ok != 0 {
+		return nil
+	}
+	if err == lockViolation {
+		return errAlreadyRunning
+	}
+	return err
+}
+
 func verificationBuffer() []byte {
 	const alignment = 4096
 	const size = 128 << 10
