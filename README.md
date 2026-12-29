@@ -89,8 +89,9 @@ Changing the label unmounts the iPod. Reconnect it and run `syncpod list`.
 
 ## Clear music
 
-**Back up your music first.** Run `syncpod clear -n --verbose` to review
-the files. To proceed, run `syncpod clear` and type the name shown.
+**Back up your music first.** Run `syncpod clear -n --verbose` to see which
+files syncpod will delete. Run `syncpod clear` and type the name shown
+to confirm. Add `--verbose` to see each path during deletion.
 
 Syncpod permanently deletes the listed MP3s, regular playlists, play counts,
 indexed album covers and VoiceOver announcements for tracks and playlists.

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"syncpod/internal/controller"
 	"syncpod/internal/itunesdb"
@@ -585,7 +586,12 @@ func TestPreviewSyncAndRepeat(t *testing.T) {
 		}
 	}
 	out = sync(nil, "Added 2 tracks, skipped 1 duplicate. 1 track failed.")
-	if transferStats.ReplaceAllString(out, " ...") != "Checking iPod database...\nScanning MP3s... 0/4 (0%)\nScanning MP3s... 4/4 (100%)\n"+
+	summary, elapsed, ok := strings.Cut(out, "Total time: ")
+	duration, err := time.ParseDuration(strings.TrimSpace(elapsed))
+	if !ok || err != nil || duration <= 0 {
+		t.Fatalf("invalid total time in %q", out)
+	}
+	if transferStats.ReplaceAllString(summary, " ...") != "Checking iPod database...\nScanning MP3s... 0/4 (0%)\nScanning MP3s... 4/4 (100%)\n"+
 		"Copied 0/2\nCopied 1/2 ...\nCopied 2/2 ...\n"+
 		"Finalizing tracks... 0/2 (0%)\nFinalizing tracks... 2/2 (100%)\n"+
 		"Syncing music directories...\nUpdating iPod database...\nSaving track cache...\n"+

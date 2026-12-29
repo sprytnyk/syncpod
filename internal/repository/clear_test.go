@@ -15,7 +15,10 @@ import (
 	"testing"
 
 	"syncpod/internal/itunesdb"
+	"syncpod/internal/service"
 )
+
+func ignoreProgress(service.Action, int) error { return nil }
 
 func clearTestDevice(t *testing.T, shuffle bool) (*os.Root, *os.Root) {
 	t.Helper()
@@ -42,6 +45,53 @@ func clearCLI(t *testing.T, dir *os.Root, answer string, code int, flags ...stri
 }
 
 func confirm(dir *os.Root) string { return filepath.Base(dir.Name()) + "\n" }
+
+func TestClearProgress(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	_, dir := clearTestDevice(t, false)
+	plain := clearCLI(t, dir, confirm(dir), 0)
+	const stages = "Checking files... 0/3 (0%)\nChecking files... 3/3 (100%)\n" +
+		"Updating iPod database...\nDeleted 0/3\n"
+	if !strings.HasPrefix(plain, "Checking iPod database...\n") ||
+		!strings.Contains(plain, stages+"Deleted 1/3\nDeleted 2/3\nDeleted 3/3\nSyncing music directories...\nMusic cleared.\nTotal time: ") {
+		t.Fatal(plain)
+	}
+
+	_, dir = clearTestDevice(t, false)
+	verbose := clearCLI(t, dir, confirm(dir), 0, "--verbose")
+	for _, want := range []string{stages, "Deleted 1/3 " + musicDir, "Deleted 2/3 " + musicDir,
+		"Deleted 3/3 " + cachePath + "\nSyncing music directories...\nBackup ", "Music cleared.\n"} {
+		if !strings.Contains(verbose, want) {
+			t.Fatalf("missing %q in %q", want, verbose)
+		}
+	}
+}
+
+func TestClearProgressFailure(t *testing.T) {
+	_, dir := clearTestDevice(t, false)
+	lib := loadLibrary(t, nil, dir)
+	plan, err := lib.PrepareClear(t.Context())
+	must(t, err)
+	_, err = plan.Apply(t.Context(), func(action service.Action, done int) error {
+		if action == service.Deleted && done == 1 {
+			return io.ErrClosedPipe
+		}
+		return nil
+	})
+	if !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatal(err)
+	}
+	if _, err := dir.Stat(plan.Remove[0]); !os.IsNotExist(err) {
+		t.Fatal("reported deletion before removing the file")
+	}
+	_, err = dir.Stat(plan.Remove[1])
+	must(t, err)
+	out := clearCLI(t, dir, confirm(dir), 0, "--verbose")
+	if !strings.Contains(out, "Resume") || strings.Contains(out, plan.Remove[0]) ||
+		!strings.Contains(out, fmt.Sprintf("Deleted 1/%d %s", len(plan.Remove)-1, plan.Remove[1])) {
+		t.Fatal(out)
+	}
+}
 
 func TestClearMusic(t *testing.T) {
 	for _, shuffle := range []bool{false, true} {
@@ -121,7 +171,8 @@ func TestClearMusic(t *testing.T) {
 			before, err := fs.ReadDir(dir.FS(), syncpodDir)
 			must(t, err)
 			preview := clearCLI(t, dir, "", 0, "-n", "--verbose")
-			if !strings.Contains(preview, "Dry run") || !strings.Contains(preview, "Remove 2 tracks") || strings.Contains(preview, "UNLISTED") {
+			if !strings.Contains(preview, "Dry run") || !strings.Contains(preview, "Remove 2 tracks") ||
+				strings.Contains(preview, "UNLISTED") || strings.Contains(preview, "Deleted ") {
 				t.Fatal(preview)
 			}
 			for _, answer := range []string{"", "wrong\n", strings.TrimSpace(confirm(dir))} {
@@ -286,7 +337,7 @@ func TestClearRefusesChanges(t *testing.T) {
 	must(t, err)
 	name := l.tracks[0].Path
 	must(t, dir.WriteFile(name, []byte("different"), 0600))
-	if _, err := plan.Apply(context.Background()); err == nil {
+	if _, err := plan.Apply(context.Background(), ignoreProgress); err == nil {
 		t.Fatal("removed changed file")
 	}
 	must(t, verifyFile(dir, databasePath, l.original))

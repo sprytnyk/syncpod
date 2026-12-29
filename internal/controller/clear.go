@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"syncpod/internal/service"
 )
@@ -54,6 +55,8 @@ func (r *reporter) confirmMount(ctx context.Context, mount, action string) error
 	if _, err := fmt.Fprintf(r.out, "Type %s to %s: ", prompt, action); err != nil {
 		return err
 	}
+	start := time.Now()
+	defer func() { r.confirmationTime += time.Since(start) }()
 	answer := make(chan string, 1)
 	go func() {
 		line, err := bufio.NewReader(r.in).ReadSlice('\n')
@@ -72,6 +75,18 @@ func (r *reporter) confirmMount(ctx context.Context, mount, action string) error
 		}
 		return nil
 	}
+}
+
+func (r *reporter) CheckProgress(done, total int) error {
+	return r.countProgress("Checking files", done, total)
+}
+
+func (r *reporter) DeleteProgress(done, total int, path string) error {
+	line := fmt.Sprintf("%s %d/%d", r.color.paint("31", "Deleted"), done, total)
+	if r.verbose && done > 0 {
+		line += " " + clean(path)
+	}
+	return r.progressLine(line, done == total)
 }
 
 func (r *reporter) Cleared(backup string) {

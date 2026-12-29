@@ -251,7 +251,7 @@ func (c *cleanup) verifySidecar(name string) error {
 	return verifyFile(c.lib.dir, name, c.originals[name])
 }
 
-func (c *cleanup) apply(ctx context.Context) (string, error) {
+func (c *cleanup) apply(ctx context.Context, progress service.Progress) (string, error) {
 	dir := c.lib.dir
 	if err := checkDirs(dir, itunesDir); err != nil {
 		return "", err
@@ -262,8 +262,16 @@ func (c *cleanup) apply(ctx context.Context) (string, error) {
 	if err := c.change.verifyOriginal(); err != nil {
 		return "", err
 	}
-	for _, name := range c.summary.Remove {
+	if len(c.summary.Remove) > 0 {
+		if err := progress(service.CheckingFiles, 0); err != nil {
+			return "", err
+		}
+	}
+	for i, name := range c.summary.Remove {
 		if err := c.checkFile(ctx, name); err != nil {
+			return "", err
+		}
+		if err := progress(service.CheckingFiles, i+1); err != nil {
 			return "", err
 		}
 	}
@@ -278,17 +286,22 @@ func (c *cleanup) apply(ctx context.Context) (string, error) {
 	if err := c.save(); err != nil {
 		return "", err
 	}
-	if err := c.finish(ctx); err != nil {
+	if err := c.finish(ctx, progress); err != nil {
 		return "", fmt.Errorf("music cleanup stopped: %w. Run 'syncpod clear' again on this iPod", err)
 	}
 	return filepath.Join(dir.Name(), c.journal.Backup), nil
 }
 
-func (c *cleanup) finish(ctx context.Context) error {
+func (c *cleanup) finish(ctx context.Context, progress service.Progress) error {
+	if len(c.summary.Rewrite) > 0 {
+		if err := progress(service.UpdatingDatabase, 0); err != nil {
+			return err
+		}
+	}
 	if err := c.replaceDatabases(ctx); err != nil {
 		return err
 	}
-	if err := c.deleteFiles(ctx); err != nil {
+	if err := c.deleteFiles(ctx, progress); err != nil {
 		return err
 	}
 	dir := c.lib.dir
@@ -332,10 +345,16 @@ func (c *cleanup) replaceDatabases(ctx context.Context) error {
 	return verifyDatabases(dir, c.change.updated, c.change.newPlayback)
 }
 
-func (c *cleanup) deleteFiles(ctx context.Context) error {
+func (c *cleanup) deleteFiles(ctx context.Context, progress service.Progress) error {
+	if len(c.summary.Remove) == 0 {
+		return nil
+	}
+	if err := progress(service.Deleted, 0); err != nil {
+		return err
+	}
 	dir := c.lib.dir
 	dirs := make(map[string]bool)
-	for _, name := range c.summary.Remove {
+	for i, name := range c.summary.Remove {
 		if err := c.checkFile(ctx, name); err != nil {
 			return err
 		}
@@ -343,6 +362,10 @@ func (c *cleanup) deleteFiles(ctx context.Context) error {
 			return err
 		}
 		dirs[path.Dir(name)] = true
+		if err := progress(service.Deleted, i+1); err != nil {
+			return errors.Join(err, syncDirs(dir, dirs))
+		}
 	}
-	return syncDirs(dir, dirs)
+	err := progress(service.SyncingDirectories, 0)
+	return errors.Join(err, syncDirs(dir, dirs))
 }

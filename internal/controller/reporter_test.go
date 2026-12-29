@@ -223,6 +223,20 @@ func TestRedirectedScanProgress(t *testing.T) {
 	}
 }
 
+func TestInlineClearProgress(t *testing.T) {
+	var out bytes.Buffer
+	r := reporter{out: &out, inline: true}
+	for i, name := range []string{"", "A.MP3", "B.wav"} {
+		if err := r.DeleteProgress(i, 2, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.Cleared("db.bak")
+	if want := "\rDeleted 0/2\rDeleted 1/2\rDeleted 2/2\nMusic cleared.\n"; out.String() != want {
+		t.Fatalf("output %q", out.String())
+	}
+}
+
 func TestInlineFinalization(t *testing.T) {
 	var out bytes.Buffer
 	r := reporter{out: &out, inline: true}
@@ -259,7 +273,7 @@ func TestProgressOutput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out bytes.Buffer
-			r := reporter{out: &out, inline: tc.inline, verbose: tc.verbose, syncing: true}
+			r := reporter{out: &out, inline: tc.inline, verbose: tc.verbose, showCheck: true}
 			if err := r.CheckingDatabase(); err != nil {
 				t.Fatal(err)
 			}

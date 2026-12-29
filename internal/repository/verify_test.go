@@ -74,7 +74,7 @@ func TestVerifyBeforeCommit(t *testing.T) {
 	mustSync(t, source, dir, &out, io.Discard, "--verify")
 	progress := transferStats.ReplaceAllString(out.String(), " ...")
 	if !strings.Contains(progress, "Copied 3/3 ...\nVerified 0/3") || !strings.Contains(progress, "Verified 3/3 ...\nFinalizing tracks... 0/3 (0%)") ||
-		!strings.HasSuffix(progress, "Saving track cache...\nAdded 3 tracks.\n") {
+		!strings.Contains(progress, "Saving track cache...\nAdded 3 tracks.\nTotal time: ") {
 		t.Fatal(out.String())
 	}
 	data, err := load(dir)

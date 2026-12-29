@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"syncpod/internal/service"
 )
@@ -140,8 +141,10 @@ func (c *Controller) Run(ctx context.Context, args []string, in io.Reader, out, 
 	report := &reporter{
 		in: in, out: out, stderr: stderr, verbose: o.verbose, dryRun: o.dryRun,
 		color: colorFor(out), inline: !o.verbose && terminal(out),
+		showCheck: !o.dryRun && (o.cmd.name == "" || o.cmd.name == "clear"),
 	}
 
+	started := time.Now()
 	switch o.cmd.name {
 	case "list":
 		var devices []service.Device
@@ -161,9 +164,14 @@ func (c *Controller) Run(ctx context.Context, args []string, in io.Reader, out, 
 			fmt.Fprintln(out, report.color.paint("1;32", "iPod ejected."))
 		}
 	default:
-		report.syncing = !o.dryRun
 		req := service.Request{Source: o.source, Target: o.ipod, DryRun: o.dryRun, Verify: o.verify}
 		err = c.syncer.Sync(ctx, req, report)
+	}
+	timed := o.cmd.name == "" || o.cmd.name == "clear" || o.cmd.name == "voiceover"
+	if timed && (err == nil || errors.Is(err, service.ErrTracksFailed)) {
+		report.finishInline()
+		elapsed := time.Since(started) - report.confirmationTime
+		fmt.Fprintln(out, "Total time:", max(time.Millisecond, elapsed.Round(time.Millisecond)))
 	}
 	if err == nil {
 		return 0

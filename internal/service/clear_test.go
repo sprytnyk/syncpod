@@ -9,7 +9,7 @@ import (
 
 func (r *testRepository) PrepareClear(context.Context) (ClearPlan, error) {
 	r.calls = append(r.calls, "plan")
-	return ClearPlan{Apply: func(context.Context) (string, error) {
+	return ClearPlan{Apply: func(context.Context, Progress) (string, error) {
 		r.calls = append(r.calls, "apply")
 		return "backup", nil
 	}}, nil
@@ -20,6 +20,9 @@ type clearReport struct {
 	repo   *testRepository
 	cancel bool
 }
+
+func (clearReport) CheckProgress(int, int) error          { return nil }
+func (clearReport) DeleteProgress(int, int, string) error { return nil }
 
 func (r clearReport) PreviewClear(string, ClearSummary) error {
 	r.repo.calls = append(r.repo.calls, "preview")

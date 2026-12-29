@@ -63,7 +63,7 @@ var commands = []command{
 		arguments: "[IPOD]",
 		summary:   "Delete music and regular playlists from the iPod.",
 		details:   "Syncpod also deletes play counts, indexed album covers and VoiceOver\nannouncements for tracks and playlists. It keeps your iPod settings.\n\nDeletion is permanent. A database backup cannot restore media files.",
-		verbose:   "list every file to delete",
+		verbose:   "show file paths before and during deletion",
 	},
 	{
 		name:      "eject",

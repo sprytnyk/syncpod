@@ -59,6 +59,8 @@ const (
 	Finalizing
 	SyncingDirectories
 	UpdatingDatabase
+	CheckingFiles
+	Deleted
 	WritingArtwork
 )
 

@@ -10,16 +10,17 @@ import (
 )
 
 type reporter struct {
+	confirmationTime        time.Duration
 	in                      io.Reader
 	out, stderr             io.Writer
 	verbose, dryRun, inline bool
-	syncing                 bool
+	showCheck               bool
 	color                   painter
 	inlineWidth, changes    int
 }
 
 func (r *reporter) CheckingDatabase() error {
-	if !r.verbose && !r.syncing {
+	if !r.verbose && !r.showCheck {
 		return nil
 	}
 	_, err := fmt.Fprintln(r.out, "Checking iPod database...")
@@ -72,7 +73,7 @@ func (r *reporter) countProgress(label string, done, total int) error {
 	}
 	if !r.inline && done > 0 && done < total {
 		reachedMilestone := done*10/total > (done-1)*10/total
-		if total < 100 || !reachedMilestone {
+		if total < 10 || !reachedMilestone {
 			return nil
 		}
 	}

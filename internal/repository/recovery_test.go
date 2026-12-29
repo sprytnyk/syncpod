@@ -97,26 +97,26 @@ func TestClearRechecksBeforeWriting(t *testing.T) {
 	must(t, dir.WriteFile(artworkPath, testArtwork(), 0600))
 	plan, err := lib.PrepareClear(t.Context())
 	must(t, err)
-	if _, err := plan.Apply(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := plan.Apply(ctx, ignoreProgress); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled cleanup: %v", err)
 	}
 	renamed, err := lib.db.Rename("Blue")
 	must(t, err)
 	must(t, dir.WriteFile(databasePath, renamed, 0600))
-	if _, err := plan.Apply(t.Context()); err == nil {
+	if _, err := plan.Apply(t.Context(), ignoreProgress); err == nil {
 		t.Fatal("overwrote a changed database")
 	}
 	must(t, verifyFile(dir, databasePath, renamed))
 	must(t, dir.WriteFile(databasePath, lib.original, 0600))
 	conflict := []byte("another cleanup")
 	must(t, dir.WriteFile(clearPending, conflict, 0600))
-	if _, err := plan.Apply(t.Context()); err == nil || !strings.Contains(err.Error(), "unexpected pending cleanup") {
+	if _, err := plan.Apply(t.Context(), ignoreProgress); err == nil || !strings.Contains(err.Error(), "unexpected pending cleanup") {
 		t.Fatalf("ignored conflicting cleanup: %v", err)
 	}
 	must(t, verifyFile(dir, clearPending, conflict))
 	must(t, dir.Remove(clearPending))
 	must(t, dir.WriteFile(artworkPath, []byte("replacement"), 0600))
-	if _, err := plan.Apply(t.Context()); err == nil {
+	if _, err := plan.Apply(t.Context(), ignoreProgress); err == nil {
 		t.Fatal("overwrote changed artwork")
 	}
 	must(t, verifyFile(dir, artworkPath, []byte("replacement")))
@@ -134,7 +134,7 @@ func TestInterruptedClearRetainsJournal(t *testing.T) {
 	must(t, c.save())
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := c.finish(ctx); !errors.Is(err, context.Canceled) {
+	if err := c.finish(ctx, ignoreProgress); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled database replacement: %v", err)
 	}
 	must(t, verifyFile(dir, databasePath, lib.original))
@@ -142,7 +142,7 @@ func TestInterruptedClearRetainsJournal(t *testing.T) {
 	track := lib.tracks[0].Path
 	replacement := []byte("other song")
 	must(t, dir.WriteFile(track, replacement, 0600))
-	if err := c.finish(t.Context()); err == nil || !strings.Contains(err.Error(), "file changed before cleanup") {
+	if err := c.finish(t.Context(), ignoreProgress); err == nil || !strings.Contains(err.Error(), "file changed before cleanup") {
 		t.Fatalf("ignored replacement during cleanup: %v", err)
 	}
 	must(t, verifyFile(dir, databasePath, c.change.updated))

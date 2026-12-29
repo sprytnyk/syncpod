@@ -481,7 +481,7 @@ func TestVoiceOverRebuild(t *testing.T) {
 	}
 	must(t, os.WriteFile(model, nil, 0600))
 	out = voiceCLI(t, dir, confirm(dir), 0, "rebuild")
-	if strings.Count(out, "Type ") != 1 || !strings.Contains(out, "permanent") {
+	if strings.Count(out, "Type ") != 1 || !strings.Contains(out, "permanent") || !strings.Contains(out, "Total time: ") {
 		t.Fatal(out)
 	}
 	for i, text := range []string{"Artist. Пісня.", "Morning Run", "All Songs", "Ten", "Battery 75%"} {
