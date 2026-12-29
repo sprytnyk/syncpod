@@ -12,6 +12,7 @@ import (
 )
 
 var ErrTracksFailed = errors.New("some tracks failed")
+var ErrArtworkPending = errors.New("music saved. Sync again to finish writing album covers")
 
 const SpaceReserve = 256 << 20
 
@@ -91,11 +92,14 @@ type Repository interface {
 	Backend
 }
 
+type ArtworkRecovery func(context.Context, bool) error
+
 type Backend interface {
 	PrepareSettings(context.Context, SettingsChange) (SettingsPlan, error)
 	Tracks() []music.Track
 	ReadTrack(music.Track) (*Song, error)
 	Recover(context.Context, bool) (string, error)
+	PendingArtwork() ArtworkRecovery
 	CleanTemps() error
 	Prepare([]Song, map[string]Song) (Batch, error)
 	PrepareVoiceOver(context.Context, string) (VoiceOverPlan, error)
@@ -118,6 +122,7 @@ type Reporter interface {
 	UpdatingDatabase() error
 	Backup(path string)
 	Restored(path string)
+	RecoveredArtwork()
 	SavingCache()
 	Artwork(done, total int) error
 	VoiceOver(count int)
@@ -138,6 +143,9 @@ func New(open OpenRepository) *Service {
 func recoverBeforeWrite(ctx context.Context, repo Repository) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if repo.PendingArtwork() != nil {
+		return errors.New("sync again to finish writing album covers")
 	}
 	_, err := repo.Recover(ctx, false)
 	return err
@@ -163,6 +171,12 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 	if backup != "" {
 		report.Restored(backup)
 	}
+	if resume := repo.PendingArtwork(); resume != nil {
+		if err := resume(ctx, req.DryRun); err != nil {
+			return fmt.Errorf("finish writing album covers: %w", err)
+		}
+		report.RecoveredArtwork()
+	}
 	if !req.DryRun && ctx.Err() == nil {
 		if err := repo.CleanTemps(); err != nil {
 			report.Warning(fmt.Errorf("clean up temporary files: %w", err))
@@ -171,7 +185,11 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 	added := len(result.songs)
 	if added > 0 || len(result.repairs) > 0 {
 		if err := addSongs(ctx, repo, req, result, report); err != nil {
-			report.Summary(0, result.skipped, result.failed+added)
+			if errors.Is(err, ErrArtworkPending) {
+				report.Summary(added, result.skipped, result.failed)
+			} else {
+				report.Summary(0, result.skipped, result.failed+added)
+			}
 			return err
 		}
 	}

@@ -46,6 +46,7 @@ func (*testBackend) PrepareSettings(context.Context, service.SettingsChange) (se
 }
 
 func (b *testBackend) Recover(context.Context, bool) (string, error) { return "", nil }
+func (b *testBackend) PendingArtwork() service.ArtworkRecovery       { return nil }
 func (b *testBackend) PrepareVoiceOver(context.Context, string) (service.VoiceOverPlan, error) {
 	return service.VoiceOverPlan{}, nil
 }

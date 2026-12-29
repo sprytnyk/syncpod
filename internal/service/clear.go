@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -34,6 +35,9 @@ func (s *Service) ClearMusic(ctx context.Context, target string, dryRun bool, re
 		return err
 	}
 	defer repo.Close()
+	if repo.PendingArtwork() != nil {
+		return errors.New("sync again to finish writing album covers before clearing music")
+	}
 	plan, err := repo.PrepareClear(ctx)
 	if err != nil {
 		return err

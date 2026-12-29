@@ -125,15 +125,16 @@ func TestShuffleIgnoresEmbeddedPictures(t *testing.T) {
 func TestPreserveReplacedThumbnail(t *testing.T) {
 	dir := newDevice(t)
 	must(t, dir.Mkdir(artworkDir, 0700))
-	f, err := openThumbnail(dir, itunesdb.VideoFormats()[0], 0)
-	must(t, err)
+	f := thumbnailAppend{name: artworkDir + "/F1028_1.ithmb", temp: "cover.tmp", start: 1, end: 2}
+	must(t, dir.WriteFile(f.name, []byte{1}, 0600))
+	must(t, dir.WriteFile(f.temp, []byte{2}, 0600))
+	must(t, f.check(dir))
 	if err := dir.Rename(f.name, f.name+".old"); err != nil {
-		f.file.Close()
 		t.Skip(err)
 	}
-	must(t, dir.WriteFile(f.name, nil, 0600))
-	if err := f.finish(dir, false); err == nil {
+	must(t, dir.WriteFile(f.name, []byte{3}, 0600))
+	if err := f.finish(dir); err == nil {
 		t.Fatal("did not detect replacement")
 	}
-	must(t, verifyFile(dir, f.name, nil))
+	must(t, verifyFile(dir, f.name, []byte{3}))
 }

@@ -57,6 +57,7 @@ func (r *testRepository) Prepare(songs []Song, _ map[string]Song) (Batch, error)
 }
 
 func (r *testRepository) Recover(context.Context, bool) (string, error) { return "", nil }
+func (r *testRepository) PendingArtwork() ArtworkRecovery               { return nil }
 
 func (r *testRepository) CleanTemps() error {
 	r.calls = append(r.calls, "clean")
@@ -91,6 +92,7 @@ func (*testReport) Skipped(string)                 {}
 func (*testReport) Failed(string, error)           {}
 func (*testReport) Space(uint64, uint64)           {}
 func (*testReport) Restored(string)                {}
+func (*testReport) RecoveredArtwork()              {}
 func (*testReport) Backup(string)                  {}
 func (*testReport) SavingCache()                   {}
 func (*testReport) Warning(error)                  {}
@@ -188,6 +190,7 @@ func TestSyncWithInjectedRepository(t *testing.T) {
 		{"partial sync", false, enough, nil, []string{"clean", "prepare", "install", "verify", "save", "close"}, 1},
 		{"low space", false, enough - 1, nil, []string{"clean", "prepare", "close"}, 0},
 		{"write failed", false, enough, io.ErrShortWrite, []string{"clean", "prepare", "install", "verify", "close"}, 0},
+		{"music saved before artwork error", false, enough, ErrArtworkPending, []string{"clean", "prepare", "install", "verify", "close"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &testRepository{free: tc.free, installErr: tc.installErr}

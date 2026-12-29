@@ -167,6 +167,14 @@ func (r *reporter) Restored(path string) {
 	fmt.Fprintln(r.out, action, "iPod database from", clean(path))
 }
 
+func (r *reporter) RecoveredArtwork() {
+	if r.dryRun {
+		fmt.Fprintln(r.out, "Would finish writing album covers.")
+	} else {
+		fmt.Fprintln(r.out, "Finished writing album covers.")
+	}
+}
+
 func (r *reporter) Backup(path string) {
 	if r.verbose {
 		fmt.Fprintln(r.out, "Backup", clean(path))

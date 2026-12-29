@@ -13,6 +13,8 @@ var stagedMP3 = regexp.MustCompile(`^syncpod\.mp3\.[A-Z2-7]{26}\.tmp$`)
 var tempPath = regexp.MustCompile("^" + syncpodDir + `/(` +
 	`syncpod\.(mp3|wav|cache)|` +
 	`iTunesDB|ArtworkDB|iTunesPrefs(\.plist)?|` +
+	`ArtworkDB\.[0-9a-f]{64}\.[0-9a-f]{64}\.[A-Z2-7]{26}|` +
+	`F(1028|1029)_1\.ithmb|` +
 	`clear\.pending|` +
 	`(iTunesDB|iTunesSD|iTunesPrefs(\.plist)?|ArtworkDB|VoiceOverDB|Play Counts|iTunesStats)\.[0-9a-f]{16}\.bak|` +
 	`iTunesSD\.[0-9a-f]{64}\.[0-9a-f]{64}` +

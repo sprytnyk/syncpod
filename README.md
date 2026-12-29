@@ -105,6 +105,8 @@ Syncpod backs up the database and iTunes preferences in
 - If a sync stops, preview recovery with `-n`, then sync again. Syncpod
   restores a damaged database only if it can verify exactly one matching
   backup and find all its tracks.
+- If syncpod stops while writing album covers, sync again before running
+  `clear` or changing settings. Syncpod checks the covers and resumes the update.
 - If `clear` stops, rerun `syncpod clear` before syncing or renaming.
 
 ## Build

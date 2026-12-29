@@ -2,8 +2,12 @@ package repository
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
+	"io"
 	"io/fs"
 	"os"
 
@@ -55,7 +59,9 @@ func (p *installation) planArtwork(repairs map[string]service.Song, batch *servi
 		return nil
 	}
 	err := checkPath(p.dir, artworkDir, fs.ModeDir)
-	if err == nil {
+	if p.lib.artworkPreview != nil {
+		art.original = p.lib.artworkPreview
+	} else if err == nil {
 		art.original, err = readRegular(p.dir, artworkPath)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
@@ -72,6 +78,14 @@ func (p *installation) planArtwork(repairs map[string]service.Song, batch *servi
 	for _, format := range itunesdb.VideoFormats() {
 		name := artworkDir + "/" + format.Filename()
 		size := art.sizes[format.ID]
+		added := uint64(len(covers) * format.Size())
+		batch.Required += added
+		if size != 0 {
+			batch.Required += added
+		}
+		if p.lib.artworkPreview != nil {
+			continue
+		}
 		if size == 0 {
 			if _, err := p.dir.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("unexpected thumbnail file at %s", name)
@@ -79,7 +93,6 @@ func (p *installation) planArtwork(repairs map[string]service.Song, batch *servi
 		} else if _, err := statRegularFile(p.dir, name, size); err != nil {
 			return err
 		}
-		batch.Required += uint64(len(covers) * format.Size())
 	}
 	batch.Required += uint64(len(art.original) + len(art.updated))
 	batch.Covers = len(covers)
@@ -100,148 +113,80 @@ func (a *artworkUpdate) verify(dir *os.Root) error {
 	return nil
 }
 
-func (a *artworkUpdate) install(ctx context.Context, source, dir *os.Root, progress service.Progress) (err error) {
+type stagedThumbnail struct {
+	file *os.File
+	hash hash.Hash
+	side int
+}
+
+func (a *artworkUpdate) stage(ctx context.Context, source, dir *os.Root, metadata []byte, progress service.Progress) (string, error) {
 	if err := dir.Mkdir(artworkDir, 0755); err == nil {
 		if err := syncDir(dir, "iPod_Control"); err != nil {
-			return err
+			return "", err
 		}
 	} else if !errors.Is(err, fs.ErrExist) {
-		return err
+		return "", err
 	}
 	if err := a.verify(dir); err != nil {
-		return err
+		return "", err
 	}
 	if a.original != nil {
 		if err := backupFile(dir, artworkBase+backupSuffix(a.original), a.original); err != nil {
-			return err
+			return "", err
 		}
 	}
-	staged, err := stageBytes(dir, artworkBase, a.updated)
-	if err != nil {
-		return err
-	}
-	published := false
-	defer func() {
-		if !published {
-			err = errors.Join(err, staged.remove(dir))
-		}
-	}()
-	if err := verifyFile(dir, staged.path, a.updated); err != nil {
-		return err
-	}
-	var files []*thumbnailFile
+	id := rand.Text()
+	var files []stagedThumbnail
 	for _, format := range itunesdb.VideoFormats() {
-		f, err := openThumbnail(dir, format, a.sizes[format.ID])
+		name := thumbnailTemp(format, id)
+		f, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if err != nil {
-			return err
+			return "", err
 		}
-		files = append(files, f)
-		defer func() { err = errors.Join(err, f.finish(dir, published)) }()
+		defer f.Close()
+		files = append(files, stagedThumbnail{f, sha256.New(), format.Side})
 	}
-	if err := a.writeFrames(ctx, source, files, progress); err != nil {
-		return err
+	if err := a.writeThumbnails(ctx, source, files, progress); err != nil {
+		return "", err
 	}
-	if err := syncDir(dir, artworkDir); err != nil {
-		return err
-	}
-	if err := progress(service.UpdatingDatabase, 0); err != nil {
-		return err
-	}
-	if err := a.verify(dir); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
+	var digests []byte
 	for _, f := range files {
-		if err := f.check(dir); err != nil {
-			return err
+		if err := f.file.Sync(); err != nil {
+			return "", err
 		}
+		digests = f.hash.Sum(digests)
 	}
-	if err := dir.Rename(staged.path, artworkPath); err != nil {
-		return err
-	}
-	published = true
-	if err := syncDir(dir, artworkDir); err != nil {
-		return err
-	}
-	return verifyFile(dir, artworkPath, a.updated)
-}
-
-type thumbnailFile struct {
-	file                    *os.File
-	name                    string
-	side, original, written int
-}
-
-func openThumbnail(dir *os.Root, format itunesdb.ThumbnailFormat, size int) (*thumbnailFile, error) {
-	name := artworkDir + "/" + format.Filename()
-	flags := os.O_WRONLY | os.O_APPEND
-	if size == 0 {
-		flags |= os.O_CREATE | os.O_EXCL
-	} else if _, err := statRegularFile(dir, name, size); err != nil {
-		return nil, err
-	}
-	f, err := dir.OpenFile(name, flags, 0644)
+	staged, err := stageBytes(dir, a.tempBase(metadata, digests, id), a.updated)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return &thumbnailFile{file: f, name: name, side: format.Side, original: size}, nil
+	if err := verifyFile(dir, staged.path, a.updated); err != nil {
+		return "", err
+	}
+	if err := syncDir(dir, syncpodDir); err != nil {
+		return "", err
+	}
+	return staged.path, nil
 }
 
-func (f *thumbnailFile) check(dir *os.Root) error {
-	info, err := statRegularFile(dir, f.name, f.original+f.written)
-	if err != nil {
-		return err
-	}
-	opened, err := f.file.Stat()
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(opened, info) {
-		return fmt.Errorf("thumbnail file replaced: %s", f.name)
-	}
-	return nil
-}
-
-func (f *thumbnailFile) finish(dir *os.Root, published bool) error {
-	if published {
-		return f.file.Close()
-	}
-	if err := f.check(dir); err != nil {
-		return errors.Join(err, f.file.Close())
-	}
-	if f.original == 0 {
-		return errors.Join(f.file.Close(), dir.Remove(f.name))
-	}
-	return errors.Join(f.file.Truncate(int64(f.original)), f.file.Sync(), f.file.Close())
-}
-
-func (a *artworkUpdate) writeFrames(ctx context.Context, source *os.Root, files []*thumbnailFile, progress service.Progress) error {
+func (a *artworkUpdate) writeThumbnails(ctx context.Context, source *os.Root, files []stagedThumbnail, progress service.Progress) error {
 	if err := progress(service.WritingArtwork, 0); err != nil {
 		return err
 	}
-	for i, s := range a.songs {
+	for i, song := range a.songs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		img, err := loadCover(source, s)
+		img, err := loadCover(source, song)
 		if err != nil {
-			return fmt.Errorf("read cover for %s: %w", s.Source, err)
+			return fmt.Errorf("read cover for %s: %w", song.Source, err)
 		}
 		for _, f := range files {
-			n, err := f.file.Write(thumbnail(img, f.side))
-			f.written += n
-			if err != nil {
+			if _, err := io.MultiWriter(f.file, f.hash).Write(thumbnail(img, f.side)); err != nil {
 				return err
 			}
 		}
 		if err := progress(service.WritingArtwork, i+1); err != nil {
-			return err
-		}
-	}
-	for _, f := range files {
-		if err := f.file.Sync(); err != nil {
 			return err
 		}
 	}

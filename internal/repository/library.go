@@ -19,12 +19,14 @@ const databasePath = itunesDir + "/iTunesDB"
 
 type itunesLibrary struct {
 	*musicStore
-	original []byte
-	db       *itunesdb.Database
-	playback []byte
-	pending  *pendingPlayback
-	restore  *restoration
-	shuffle  *itunesdb.Shuffle
+	original       []byte
+	db             *itunesdb.Database
+	playback       []byte
+	pending        *pendingPlayback
+	restore        *restoration
+	shuffle        *itunesdb.Shuffle
+	artworkTemp    string
+	artworkPreview []byte
 }
 
 func OpenITunesDB(source, dir *os.Root) (service.Backend, error) {
@@ -81,8 +83,14 @@ func openLibrary(source, dir *os.Root, metadata, sd []byte) (*itunesLibrary, err
 		}
 	}
 	supportsArtwork := lib.db.VideoLayout()
-	if !supportsArtwork && lib.shuffle == nil {
-		supportsArtwork = checkPath(dir, artworkDir, fs.ModeDir) == nil && checkPath(dir, artworkPath, 0) == nil
+	if lib.shuffle == nil {
+		lib.artworkTemp, err = findArtwork(dir, lib.original)
+		if err != nil {
+			return nil, err
+		}
+		if !supportsArtwork {
+			supportsArtwork = checkPath(dir, artworkDir, fs.ModeDir) == nil && checkPath(dir, artworkPath, 0) == nil
+		}
 	}
 	tracks := make([]music.Track, len(lib.db.Tracks))
 	for i, t := range lib.db.Tracks {
@@ -233,14 +241,30 @@ func (p *installation) install(ctx context.Context, verify bool, progress servic
 }
 
 func (p *installation) updateDatabases(ctx context.Context, backup string, progress service.Progress) error {
+	var pending *pendingArtwork
 	if p.artwork != nil {
-		if err := p.artwork.install(ctx, p.source, p.dir, progress); err != nil {
+		path, err := p.artwork.stage(ctx, p.source, p.dir, p.updated, progress)
+		if err != nil {
 			return err
 		}
-	} else if err := progress(service.UpdatingDatabase, 0); err != nil {
+		pending, err = readArtwork(p.dir, p.updated, path)
+		if err != nil {
+			return err
+		}
+	}
+	if err := progress(service.UpdatingDatabase, 0); err != nil {
 		return err
 	}
-	return p.publish(ctx, backup, p.reused)
+	if err := p.publish(ctx, backup, p.reused); err != nil {
+		return err
+	}
+	if pending == nil {
+		return nil
+	}
+	if err := pending.finish(ctx, p.dir, p.updated); err != nil {
+		return fmt.Errorf("%w: %w", service.ErrArtworkPending, err)
+	}
+	return nil
 }
 
 func (l *itunesLibrary) updateSettings(ctx context.Context, updated, playback []byte) (string, error) {
