@@ -51,11 +51,11 @@ Syncpod needs an existing, uncompressed and unprotected `iTunesDB`.
 
 | Status | iPod models |
 |---|---|
-| [Tested on Linux](TESTING.txt) | Video 5.5G (MA446FD), Shuffle 4G (A1373) |
+| [Tested on Linux and macOS](TESTING.txt) | Video 5.5G (MA446FD), Shuffle 4G (A1373) |
 | Untested | Video 5G, Mini 1G/2G, Nano 1G/2G, Shuffle 3G |
 | Unsupported | Nano 3G/4G/5G, Classic 6G/7G, Shuffle 1G/2G |
 
-I haven't tested syncpod on macOS or Windows.
+I tested both iPods on macOS with FAT32. I haven't tested syncpod on Windows.
 
 When I restored my Video 5.5G, macOS formatted the data partition as
 journaled HFS+. Linux mounted it read-only. I could sync after

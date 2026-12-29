@@ -19,3 +19,28 @@ iPod Shuffle 4G (A1373)
 
 The Shuffle played the music and VoiceOver announced the tracks.
 After a second sync, the existing tracks played in the same order.
+
+USB tests on macOS 27.3.1 (Apple silicon)
+
+I connected both FAT32 iPods at once. I could select either one by name
+or mountpoint and eject it with syncpod.
+
+I renamed both iPods and checked that the volume labels changed too.
+I turned checked-only on and back off. The preference files matched
+the originals byte for byte.
+
+I cleared both libraries and synced two MP3s to each iPod with --verify.
+All four copies matched the source files. A second sync skipped both
+tracks on each iPod.
+
+iPod Video 5.5G
+
+The first clear removed 9,255 tracks (72.28 GB). I cleared the two test
+tracks and reconnected the iPod. The library and Music directory were
+both empty.
+
+iPod Shuffle 4G
+
+I synced a test track with VoiceOver on. Piper 1.9.2 generated the
+announcement with the Aru Medium voice. I heard the test tones and
+the track announcement.
