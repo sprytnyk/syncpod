@@ -1,3 +1,18 @@
+Gapless playback timing on macOS
+
+I copied the same 320 kbps MP3 to the Video and Shuffle with Music,
+cleared both libraries and copied it again with syncpod. All four
+copies matched the original byte for byte.
+
+Music and syncpod wrote the same timing to both iTunesDB files and
+the Shuffle's iTunesSD.
+
+Leading samples           576
+Audio samples       5,935,104
+Trailing samples        1,728
+
+I haven't listened for gaps between songs.
+
 USB tests on Linux
 
 I synced music, renamed both iPods and cleared their libraries.

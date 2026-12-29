@@ -31,6 +31,9 @@ Linux, macOS or Windows.
 Syncpod scans your music directory and its subdirectories, skips duplicates
 and keeps existing tracks and playlists.
 
+For new MP3s with a valid LAME tag in the Xing or Info header, syncpod
+writes gapless playback timing to the iPod without changing the audio.
+
 Mount your iPod. If several are mounted, end each command with the exact
 name or mountpoint from `syncpod list`. Preview with `-n`, then sync.
 
@@ -76,6 +79,7 @@ syncpod settings -n voiceover=on
 - **Automatic sync can remove tracks when you connect to iTunes.**
 - On a Shuffle, [set up VoiceOver](docs/voiceover.md) to hear track and
   playlist names.
+- Syncpod doesn't support Sound Check (volume normalization) on the iPod Shuffle.
 
 On Linux, renaming and ejecting require `findmnt`, `busctl` and UDisks2.
 Changing the label unmounts the iPod. Reconnect it and run `syncpod list`.
