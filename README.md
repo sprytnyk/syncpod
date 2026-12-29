@@ -19,9 +19,9 @@
   <a href="https://codecov.io/gh/sprytnyk/syncpod"><img src="https://codecov.io/gh/sprytnyk/syncpod/branch/main/graph/badge.svg" alt="Linux test coverage"></a>
 </p>
 
-Syncpod is a Go CLI that syncs MP3s to your iPod **without libgpod**.
-It reads and writes `iTunesDB` directly. On an iPod Shuffle, it also
-updates the `iTunesSD` playback database.
+A standalone, cross-platform MP3 sync tool for classic iPods, with native
+Shuffle playback and VoiceOver support. No iTunes, libgpod or configuration
+required.
 
 [Download syncpod](https://github.com/sprytnyk/syncpod/releases/latest) for
 Linux, macOS or Windows.
@@ -32,7 +32,6 @@ Syncpod scans your music directory and its subdirectories, skips duplicates
 and keeps existing tracks and playlists.
 
 On an iPod Video, syncpod uses JPEG and PNG covers embedded in MP3s.
-Sync the same files again to fill in missing covers without recopying them.
 
 For new MP3s with a valid LAME tag in the Xing or Info header, syncpod
 writes gapless playback timing to the iPod without changing the audio.
