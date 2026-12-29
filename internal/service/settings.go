@@ -23,10 +23,15 @@ type Settings struct {
 	Tracks, Playlists, Version   int
 	DatabaseBytes, PlaybackBytes int
 	VoiceOver                    Toggle
+	VoiceOverPreference          Toggle
 	Free                         uint64
 	Preferences
 	PreferenceSource string
 	PreferenceError  error
+}
+
+func (s Settings) VoiceOverMismatch() bool {
+	return s.VoiceOver != Unknown && s.VoiceOverPreference != Unknown && s.VoiceOverPreference != s.VoiceOver
 }
 
 type SettingsChange struct {

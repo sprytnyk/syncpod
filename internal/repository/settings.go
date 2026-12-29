@@ -14,6 +14,10 @@ import (
 	"syncpod/internal/service"
 )
 
+const voiceOverOffset = 249
+
+var errNoPreferences = errors.New("find iTunesPrefs or iTunesPrefs.plist")
+
 func (l *itunesLibrary) PrepareSettings(ctx context.Context, changes service.SettingsChange) (service.SettingsPlan, error) {
 	var plan service.SettingsPlan
 	name, err := l.DeviceName()
@@ -33,17 +37,21 @@ func (l *itunesLibrary) PrepareSettings(ctx context.Context, changes service.Set
 		plan.VoiceOver = toggle(l.playback[29])
 	}
 	changePrefs := changes.Preferences != (service.Preferences{})
-	if changes.Name != "" || changes.VoiceOver != service.Unknown {
+	changeVoice := changes.VoiceOver != service.Unknown
+	if changes.Name != "" || changeVoice {
 		if err := l.prepareDeviceChanges(ctx, changes, &plan); err != nil {
 			return plan, err
 		}
-		if !changePrefs {
+		if !changePrefs && !changeVoice {
 			return plan, nil
 		}
 	}
 	files, err := readPreferences(l.dir)
 	if err != nil {
-		if changePrefs {
+		if changeVoice && !changePrefs && errors.Is(err, errNoPreferences) {
+			return plan, nil
+		}
+		if changePrefs || changeVoice {
 			return plan, err
 		}
 		plan.PreferenceError = err
@@ -51,10 +59,13 @@ func (l *itunesLibrary) PrepareSettings(ctx context.Context, changes service.Set
 	}
 	plan.PreferenceSource = files.source()
 	plan.Preferences = files.preferences()
-	if !changePrefs {
+	if l.shuffle != nil && len(files.data) > voiceOverOffset {
+		plan.VoiceOverPreference = toggle(files.data[voiceOverOffset])
+	}
+	if !changePrefs && !changeVoice {
 		return plan, nil
 	}
-	updated, err := files.update(changes.Preferences)
+	updated, err := files.update(changes)
 	if err != nil || bytes.Equal(updated, files.data) {
 		return plan, err
 	}
@@ -134,7 +145,7 @@ func (f preferenceFiles) preferences() service.Preferences {
 	}
 }
 
-func (f preferenceFiles) update(changes service.Preferences) ([]byte, error) {
+func (f preferenceFiles) update(changes service.SettingsChange) ([]byte, error) {
 	data := bytes.Clone(f.data)
 	for _, field := range []struct {
 		offset int
@@ -146,8 +157,9 @@ func (f preferenceFiles) update(changes service.Preferences) ([]byte, error) {
 		{31, "disk use", changes.DiskUse},
 		{34, "sync checked only", changes.CheckedOnly},
 		{90, "podcast sync", changes.AutomaticPodcasts},
+		{voiceOverOffset, "VoiceOver", changes.VoiceOver},
 	} {
-		if field.value == service.Unknown {
+		if field.value == service.Unknown || field.offset >= len(data) {
 			continue
 		}
 		if toggle(data[field.offset]) == service.Unknown {
@@ -190,7 +202,7 @@ func readPreferences(dir *os.Root) (preferenceFiles, error) {
 		files.data = raw
 	}
 	if files.data == nil {
-		return files, errors.New("find iTunesPrefs or iTunesPrefs.plist")
+		return files, errNoPreferences
 	}
 	return files, nil
 }

@@ -114,6 +114,11 @@ func (r *reporter) PreviewSettings(mount string, preview service.SettingsPreview
 	for _, f := range settingFields(&s.Preferences) {
 		row(f.key, setting(*f.value, f.off, f.on))
 	}
+	if s.VoiceOverMismatch() {
+		value := setting(s.VoiceOver, "off", "on")
+		fmt.Fprintln(&b, "\nThe saved VoiceOver preference differs. Syncing may change this setting.")
+		fmt.Fprintf(&b, "To keep it %s, run 'syncpod settings voiceover=%s' for this Shuffle.\n", value, value)
+	}
 	if r.verbose {
 		fmt.Fprintln(&b, "\n"+r.color.paint("1;34", "Database"))
 		row("iTunesDB", fmt.Sprintf("v%d (%s)", s.Version, byteCount(s.DatabaseBytes)))

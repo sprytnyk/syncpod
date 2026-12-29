@@ -255,8 +255,13 @@ func TestSettingsOptions(t *testing.T) {
 	}
 	var out bytes.Buffer
 	code := New(nil, nil, "test").Run(t.Context(), []string{"settings", "-h"}, nil, &out, &out)
-	if code != 0 || !strings.Contains(out.String(), "name=\"My iPod\" voiceover=on") || !strings.Contains(out.String(), "--dry-run") {
+	if code != 0 || !strings.Contains(out.String(), "name=\"My iPod\"") || !strings.Contains(out.String(), "--dry-run") {
 		t.Fatal(out.String())
+	}
+	for _, text := range []string{"syncpod settings voiceover=on", "syncpod settings voiceover=off", "keeps the recordings"} {
+		if !strings.Contains(out.String(), text) {
+			t.Fatal(out.String())
+		}
 	}
 }
 

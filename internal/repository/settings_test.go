@@ -66,6 +66,106 @@ func TestSettingsWithoutPreferences(t *testing.T) {
 	}
 }
 
+func TestShuffleVoiceOverPreferences(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		binary, plist bool
+	}{
+		{"both", true, true},
+		{"binary", true, false},
+		{"plist", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := emptyMacShuffle(t)
+			db, sd := readPair(t, dir)
+			prefs := bytes.Repeat([]byte{0xa5}, 1232)
+			copy(prefs, "frpd")
+			prefs[249] = 1
+			if tc.binary {
+				must(t, dir.WriteFile(itunesDir+"/iTunesPrefs", prefs, 0600))
+			}
+			if tc.plist {
+				must(t, dir.WriteFile(itunesDir+"/iTunesPrefs.plist", preferencePlist(prefs), 0600))
+			}
+			check := func(value byte) {
+				t.Helper()
+				sd[29], prefs[249] = value, value
+				checkPair(t, dir, db, sd)
+				if tc.binary {
+					must(t, verifyFile(dir, itunesDir+"/iTunesPrefs", prefs))
+				}
+				if tc.plist {
+					must(t, verifyFile(dir, itunesDir+"/iTunesPrefs.plist", preferencePlist(prefs)))
+				}
+			}
+			settingsCLI(t, dir, "settings", "-n", "voiceover=off")
+			check(1)
+			settingsCLI(t, dir, "settings", "voiceover=off")
+			check(0)
+			settingsCLI(t, dir, "settings", "voiceover=on")
+			check(1)
+			assertNoStaging(t, dir)
+		})
+	}
+}
+
+func TestShuffleVoiceOverPreferenceMismatch(t *testing.T) {
+	dir := emptyMacShuffle(t)
+	db, sd := readPair(t, dir)
+	data := make([]byte, 1232)
+	copy(data, "frpd")
+	must(t, dir.WriteFile(itunesDir+"/iTunesPrefs", data, 0600))
+	out, _ := settingsCLI(t, dir, "settings")
+	if !strings.Contains(out, "voiceover on music-sync") || !strings.Contains(out, "To keep it on") {
+		t.Fatal(out)
+	}
+	out, _ = settingsCLI(t, dir, "settings", "-n", "voiceover=on")
+	if !strings.Contains(out, "VoiceOver is already on.") || !strings.Contains(out, "No missing announcements.") {
+		t.Fatal(out)
+	}
+	must(t, verifyFile(dir, itunesDir+"/iTunesPrefs", data))
+	out, _ = settingsCLI(t, dir, "settings", "voiceover=on")
+	if !strings.Contains(out, "Updated 1 setting.") {
+		t.Fatal(out)
+	}
+	data[249] = 1
+	must(t, verifyFile(dir, itunesDir+"/iTunesPrefs", data))
+	checkPair(t, dir, db, sd)
+	out, _ = settingsCLI(t, dir, "settings", "voiceover=on")
+	if !strings.Contains(out, "already match") {
+		t.Fatal(out)
+	}
+	sd[29] = 0
+	must(t, dir.WriteFile(playbackPath, sd, 0600))
+	out, _ = settingsCLI(t, dir, "settings")
+	if !strings.Contains(out, "voiceover off music-sync") || !strings.Contains(out, "To keep it off") {
+		t.Fatal(out)
+	}
+	out, _ = settingsCLI(t, dir, "settings", "voiceover=off")
+	if !strings.Contains(out, "VoiceOver is already off.") || !strings.Contains(out, "Updated 1 setting.") {
+		t.Fatal(out)
+	}
+	data[249] = 0
+	must(t, verifyFile(dir, itunesDir+"/iTunesPrefs", data))
+	checkPair(t, dir, db, sd)
+}
+
+func TestShuffleVoiceOverInvalidPreferences(t *testing.T) {
+	dir := emptyMacShuffle(t)
+	db, sd := readPair(t, dir)
+	data := make([]byte, 1232)
+	copy(data, "frpd")
+	data[249] = 2
+	must(t, dir.WriteFile(itunesDir+"/iTunesPrefs", data, 0600))
+	var out bytes.Buffer
+	code := testCLI().Run(t.Context(), []string{"settings", "voiceover=off", dir.Name()}, nil, &out, &out)
+	if code != 1 || !strings.Contains(out.String(), "unknown current value") {
+		t.Fatalf("exit %d: %s", code, &out)
+	}
+	checkPair(t, dir, db, sd)
+	must(t, verifyFile(dir, itunesDir+"/iTunesPrefs", data))
+}
+
 func TestUpdateSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string

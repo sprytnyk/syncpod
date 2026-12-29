@@ -1,35 +1,49 @@
 # VoiceOver for iPod Shuffle
 
-VoiceOver announced tracks on my [Shuffle 4G](../TESTING.txt).
-I haven't tested it on a Shuffle 3G.
+Press the VoiceOver button once while a song plays to hear the artist and
+title. I tested this on a [Shuffle 4G](../TESTING.txt). I haven't tried a 3G.
 
-## Turn track announcements on or off
+## Check or change track announcements
 
-If several iPods are mounted, add your Shuffle's name or mountpoint from
-`syncpod list` to each command. Add `-n` after `settings` to preview the change.
+| What you want | Command |
+|---|---|
+| Check whether the Shuffle will announce tracks | `syncpod settings` |
+| Turn announcements on and fill in missing recordings | `syncpod settings voiceover=on` |
+| Turn announcements off and keep the recordings | `syncpod settings voiceover=off` |
+
+If several iPods are connected, add the name from `syncpod list` to the
+end of the command, for example `syncpod settings voiceover=off Red`.
+
+**`voiceover off` means the Shuffle won't say the track name.** You can
+still hear battery alerts. Turning VoiceOver back on reuses the recordings.
+
+## If Finder shows a different setting
+
+`syncpod settings` shows what the Shuffle will do during playback.
+On my Mac, Finder showed the new setting after I ejected the Shuffle
+with `syncpod eject`, unplugged it and reconnected it.
+
+If syncpod warns that the saved preference differs, run the on or off
+command above to save your choice. You don't need to rebuild anything.
+
+## If VoiceOver is on but you don't hear the track name
+
+Each track needs a recording. Check what's missing without writing anything.
 
 ```sh
-syncpod settings voiceover=on
-syncpod settings voiceover=off
+syncpod settings -n --verbose voiceover=on
 ```
 
-If [Piper](https://pypi.org/project/piper-tts/) or its voice is missing,
-syncpod still turns VoiceOver on and warns you. It doesn't download either.
+If recordings are missing, [install Piper and a voice](#install-piper-and-a-voice),
+then run `syncpod settings voiceover=on` again. Piper runs on your computer.
+It records the artist and title of each MP3 and the names of your playlists.
 
-Turning VoiceOver off keeps all recordings.
-
-## What syncpod records
-
-When you enable VoiceOver and each time you sync with it on, syncpod
-checks for missing announcements. Piper runs on your computer and reads
-each MP3's artist and title and each regular playlist's name.
-
-Syncpod saves the WAV files under `iPod_Control/Speakable/`. Dry runs skip
-recording. If recording fails, syncpod warns you and retries on the next sync.
+With VoiceOver on, syncpod also fills in missing recordings each time you
+sync. It keeps existing WAV files in `iPod_Control/Speakable/`.
 
 ## Install Piper and a voice
 
-Install Piper with [uv](https://docs.astral.sh/uv/).
+Install [Piper](https://pypi.org/project/piper-tts/) with [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv tool install --python 3.14 piper-tts==1.9.2
@@ -69,18 +83,17 @@ Choose a 22,050 Hz voice. Set `SYNCPOD_PIPER_MODEL` to the full path to its
 `.onnx` file and keep the matching `.onnx.json` file next to it. Changing
 the voice affects only new recordings.
 
-## Replace existing recordings
+## Replace existing recordings with a different voice
 
 **Rebuilding permanently replaces recordings, including Apple's originals.**
 
-Turn VoiceOver on. Review the files with the first command. To proceed,
-run the second and type the name shown.
+Turn VoiceOver on, then preview which files will change.
 
 ```sh
 syncpod voiceover --rebuild -n --verbose
-syncpod voiceover --rebuild
 ```
 
-Syncpod records new track and playlist announcements and replaces recognized
-system messages with English recordings. It leaves tones, unknown files and
-`VoiceOverDB` unchanged.
+To proceed, run `syncpod voiceover --rebuild` and type the name shown.
+Syncpod replaces track and playlist announcements and records recognized
+system messages in English. It leaves tones, unknown files and `VoiceOverDB`
+unchanged.

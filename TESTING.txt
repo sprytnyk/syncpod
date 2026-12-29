@@ -44,3 +44,13 @@ iPod Shuffle 4G
 I synced a test track with VoiceOver on. Piper 1.9.2 generated the
 announcement with the Aru Medium voice. I heard the test tones and
 the track announcement.
+
+With VoiceOver off, I heard no track name even though the recording
+was still on the Shuffle.
+
+I found that Finder and the Shuffle could disagree about VoiceOver.
+After the fix, I switched VoiceOver off and back on with syncpod.
+Both preference files matched Finder's copies byte for byte. VoiceOver
+stayed on after I ejected and reconnected the Shuffle.
+I switched it off with syncpod and reconnected it again. Finder and
+syncpod both showed VoiceOver off.

@@ -57,6 +57,10 @@ func (r *reporter) previewChanges(mount string, s service.SettingsPreview) error
 			row(f.key, setting(before, f.off, f.on), setting(after, f.off, f.on))
 		}
 	}
+	if changes.VoiceOver != service.Unknown && changes.VoiceOver == s.VoiceOver && s.VoiceOverMismatch() {
+		fmt.Fprintf(&b, "VoiceOver is already %s. Only the saved preference needs updating.\n", setting(s.VoiceOver, "off", "on"))
+		r.changes++
+	}
 	if r.changes == 0 {
 		fmt.Fprintln(&b, "Settings already match.")
 	}
@@ -69,7 +73,11 @@ func (r *reporter) previewChanges(mount string, s service.SettingsPreview) error
 	}
 	if changes.VoiceOver == service.On && (r.verbose || r.dryRun) {
 		v := s.Recordings
-		fmt.Fprintf(&b, "Missing announcements for %s and %s.\n", quantity(v.Tracks, "track"), quantity(v.Playlists, "playlist"))
+		if v.Tracks+v.Playlists == 0 {
+			fmt.Fprintln(&b, "No missing announcements.")
+		} else {
+			fmt.Fprintf(&b, "Missing announcements for %s and %s.\n", quantity(v.Tracks, "track"), quantity(v.Playlists, "playlist"))
+		}
 		r.recordingPaths(&b, v.Paths)
 	}
 	return r.writePreview(b.String())

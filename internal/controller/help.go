@@ -55,7 +55,7 @@ var commands = []command{
 		name:      "voiceover",
 		arguments: "--rebuild [IPOD]",
 		summary:   "Rebuild VoiceOver recordings on a Shuffle.",
-		details:   "This permanently replaces recordings, including Apple's originals.\nPreview with -n first. To enable VoiceOver, run 'syncpod settings voiceover=on'.",
+		details:   "To turn track announcements on or off, use 'syncpod settings voiceover=on'\nor 'syncpod settings voiceover=off'.\n\nUse --rebuild only to replace recordings with Piper. This permanently\nreplaces track, playlist and system recordings, including Apple's originals.\nPreview the files with 'syncpod voiceover -n --verbose --rebuild'.",
 		verbose:   "list recording paths",
 	},
 	{
@@ -135,15 +135,17 @@ func help(out io.Writer, cmd command) {
 	case "settings":
 		heading("examples:")
 		fmt.Fprintln(&b, "  syncpod settings")
-		fmt.Fprintln(&b, "  syncpod settings -n name=\"My iPod\" voiceover=on")
+		fmt.Fprintln(&b, "  syncpod settings -n name=\"My iPod\"")
 		fmt.Fprintln(&b, "  syncpod settings music-sync=manual disk-use=on")
+		fmt.Fprintln(&b, "  syncpod settings voiceover=on")
+		fmt.Fprintln(&b, "  syncpod settings voiceover=off")
 		heading("settings:")
 		field := func(key, values, description string) {
 			fmt.Fprintf(&b, "  %s  %s  %s\n", p.paint("1;32", fmt.Sprintf("%-12s", key)),
 				p.paint("1;33", fmt.Sprintf("%-16s", values)), description)
 		}
 		field("name", "TEXT", "iPod name and volume label")
-		field("voiceover", "on|off", "Track announcements (Shuffle only)")
+		field("voiceover", "on|off", "Speak the artist and title (Shuffle only)")
 		for _, f := range settingFields(&service.Preferences{}) {
 			values := f.off + "|" + f.on
 			if f.on == "on" {
@@ -152,6 +154,11 @@ func help(out io.Writer, cmd command) {
 			field(f.key, values, f.label)
 		}
 		fmt.Fprintln(&b, "\nThe volume label uses up to 11 characters. Changing it unmounts the iPod on Linux.")
+		heading("VoiceOver on iPod Shuffle:")
+		fmt.Fprintln(&b, "  Press the VoiceOver button during playback to hear the track name.")
+		fmt.Fprintln(&b, "  Turning VoiceOver on uses existing recordings. Piper can add missing ones.")
+		fmt.Fprintln(&b, "  Turning it off silences track names and keeps the recordings.")
+		fmt.Fprintln(&b, "  You can still hear battery alerts.")
 	}
 
 	heading("options:")
