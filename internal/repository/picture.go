@@ -82,11 +82,17 @@ func thumbnail(img image.Image, side int) []byte {
 	width, height := max(1, w*side/size), max(1, h*side/size)
 	left, top := (side-width)/2, (side-height)/2
 	frame := make([]byte, side*side*2)
+	rgba, _ := img.(image.RGBA64Image)
 	for y := range height {
 		sy := b.Min.Y + (2*y+1)*h/(2*height)
 		for x := range width {
 			sx := b.Min.X + (2*x+1)*w/(2*width)
-			r, g, blue, _ := img.At(sx, sy).RGBA()
+			var r, g, blue uint32
+			if rgba != nil {
+				r, g, blue, _ = rgba.RGBA64At(sx, sy).RGBA()
+			} else {
+				r, g, blue, _ = img.At(sx, sy).RGBA()
+			}
 			pixel := uint16(r>>11)<<11 | uint16(g>>10)<<5 | uint16(blue>>11)
 			offset := ((top+y)*side + left + x) * 2
 			binary.LittleEndian.PutUint16(frame[offset:], pixel)

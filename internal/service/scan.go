@@ -5,12 +5,11 @@ import (
 	"fmt"
 	"iter"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"sync"
 	"unicode"
 
 	"syncpod/internal/music"
+	"syncpod/internal/parallel"
 )
 
 type duplicateKey struct {
@@ -175,41 +174,7 @@ func scan(ctx context.Context, repo Repository, report Reporter) (scanResult, er
 }
 
 func readSources(ctx context.Context, repo Repository, paths []string) iter.Seq2[Song, error] {
-	return func(yield func(Song, error) bool) {
-		type result struct {
-			song Song
-			err  error
-		}
-		workers := min(4, runtime.GOMAXPROCS(0), len(paths))
-		streams := make([]chan result, workers)
-		var readers sync.WaitGroup
-		ctx, cancel := context.WithCancel(ctx)
-		defer func() {
-			cancel()
-			readers.Wait()
-		}()
-		for worker := range workers {
-			streams[worker] = make(chan result, 1)
-			readers.Go(func() {
-				for i := worker; i < len(paths) && ctx.Err() == nil; i += workers {
-					song, err := repo.ReadSource(paths[i])
-					select {
-					case streams[worker] <- result{song, err}:
-					case <-ctx.Done():
-						return
-					}
-				}
-			})
-		}
-		for i := range paths {
-			select {
-			case next := <-streams[i%workers]:
-				if ctx.Err() != nil || !yield(next.song, next.err) {
-					return
-				}
-			case <-ctx.Done():
-				return
-			}
-		}
-	}
+	return parallel.Ordered(ctx, len(paths), func(i int) (Song, error) {
+		return repo.ReadSource(paths[i])
+	})
 }

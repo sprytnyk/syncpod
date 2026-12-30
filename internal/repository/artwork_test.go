@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"os"
@@ -31,7 +32,13 @@ func mp3WithImage(t *testing.T, version byte, frames int, img image.Image) []byt
 	var pic bytes.Buffer
 	must(t, png.Encode(&pic, img))
 	data := append([]byte("\x01image/png\x00\x03\xff\xfeA\x00\x00\x00"), pic.Bytes()...)
-	safe := func(n int) []byte { return []byte{0, 0, byte(n >> 7), byte(n & 127)} }
+	return mp3WithPicture(version, frames, data)
+}
+
+func mp3WithPicture(version byte, frames int, data []byte) []byte {
+	safe := func(n int) []byte {
+		return []byte{byte(n >> 21), byte(n >> 14 & 127), byte(n >> 7 & 127), byte(n & 127)}
+	}
 	tag := append([]byte{'I', 'D', '3', version, 0, 0}, safe(10+len(data))...)
 	frame := append([]byte("APIC"), safe(len(data))...)
 	if version == 3 {
@@ -41,6 +48,88 @@ func mp3WithImage(t *testing.T, version byte, frames int, img image.Image) []byt
 	tag = append(tag, 0, 0)
 	tag = append(tag, data...)
 	return append(tag, testMP3Frames(frames)...)
+}
+
+func TestThumbnailPixels(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 313, 177))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i*37 + i/97)
+	}
+	var pic bytes.Buffer
+	must(t, jpeg.Encode(&pic, img, nil))
+	photo, err := jpeg.Decode(&pic)
+	must(t, err)
+	for _, src := range []image.Image{photo, img, img.SubImage(image.Rect(7, 12, 96, 170))} {
+		for _, format := range itunesdb.VideoFormats() {
+			got := thumbnail(src, format.Side)
+			want := thumbnail(struct{ image.Image }{src}, format.Side)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%T %dx%d thumbnail changed", src, format.Side, format.Side)
+			}
+		}
+	}
+}
+
+func TestArtworkOrder(t *testing.T) {
+	src, err := os.OpenRoot(t.TempDir())
+	must(t, err)
+	defer src.Close()
+	dir := deviceWithDatabase(t, "empty.itdb")
+	installEmptyArtwork(t, dir)
+	slots := []int{0, 1, 0, 2, 3, 4, 2, 5, 6, 7, 3, 8}
+	var art artworkUpdate
+	for i, slot := range slots {
+		side := 1
+		if slot == 0 {
+			side = 800
+		}
+		img := image.NewGray(image.Rect(0, 0, side, side))
+		for j := range img.Pix {
+			img.Pix[j] = byte(slot * 24)
+		}
+		name := string(rune('A'+i)) + ".mp3"
+		must(t, src.WriteFile(name, mp3WithImage(t, 3, 100+i, img), 0600))
+		song, err := metadata(src, name)
+		must(t, err)
+		art.songs = append(art.songs, song)
+	}
+	covers := make([]itunesdb.Cover, len(slots))
+	must(t, art.assignSlots(t.Context(), src, covers, ignoreCount))
+	for i, slot := range slots {
+		if covers[i].Slot != slot {
+			t.Fatalf("track %d has slot %d, want %d", i, covers[i].Slot, slot)
+		}
+	}
+	mustSync(t, src, dir, io.Discard, io.Discard, "--verify")
+	for _, format := range itunesdb.VideoFormats() {
+		var want []byte
+		for slot := range 9 {
+			v := uint16(slot * 24)
+			pixel := binary.LittleEndian.AppendUint16(nil, (v>>3)<<11|(v>>2)<<5|v>>3)
+			want = append(want, bytes.Repeat(pixel, format.Size()/2)...)
+		}
+		must(t, verifyFile(dir, artworkDir+"/"+format.Filename(), want))
+	}
+}
+
+func TestArtworkSourceChangedBeforeWrite(t *testing.T) {
+	src, dir := testMusic(t), deviceWithDatabase(t, "empty.itdb")
+	empty := installEmptyArtwork(t, dir)
+	lib := loadLibrary(t, src, dir)
+	songs := twoSongsWithSameCover(t, src)
+	batch, err := lib.Prepare(t.Context(), songs, nil, ignoreCount)
+	must(t, err)
+	_, err = batch.Install(t.Context(), false, func(action service.Action, done int) error {
+		if action == service.WritingArtwork && done == 0 {
+			return src.WriteFile(songs[0].Source, testMP3Frames(112), 0600)
+		}
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "source artwork changed") {
+		t.Fatalf("expected changed cover error, got %v", err)
+	}
+	must(t, verifyFile(dir, databasePath, lib.original))
+	must(t, verifyFile(dir, artworkPath, empty))
 }
 
 func TestSharedThumbnails(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"os"
 
 	"syncpod/internal/itunesdb"
+	"syncpod/internal/parallel"
 	"syncpod/internal/service"
 )
 
@@ -105,43 +106,73 @@ func (p *installation) planArtwork(ctx context.Context, repairs map[string]servi
 }
 
 func (a *artworkUpdate) assignSlots(ctx context.Context, source *os.Root, covers []itunesdb.Cover, progress service.CountProgress) error {
-	embedded := make(map[[sha256.Size]byte]int)
-	rendered := make(map[[sha256.Size]byte]int)
-	unique := a.songs[:0]
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := progress(0, len(covers)); err != nil {
+		return err
+	}
+	first := make(map[[sha256.Size]byte]int)
 	for i, song := range a.songs {
-		if err := ctx.Err(); err != nil {
-			return err
+		if _, ok := first[song.CoverDigest]; !ok {
+			first[song.CoverDigest] = i
 		}
-		if err := progress(i, len(covers)); err != nil {
-			return err
+	}
+	render := func(i int) ([2][]byte, error) {
+		song := a.songs[i]
+		if first[song.CoverDigest] != i {
+			return [2][]byte{}, nil
 		}
-		if slot, ok := embedded[song.CoverDigest]; ok {
-			covers[i].Slot = slot
-			continue
-		}
-		pair, err := loadThumbnails(source, song)
+		return loadThumbnails(source, song)
+	}
+	slots := thumbnailSlots{
+		byDigest: make(map[[sha256.Size]byte]int),
+		songs:    make([]service.Song, 0, len(first)),
+	}
+	i := 0
+	for pair, err := range parallel.Ordered(ctx, len(a.songs), render) {
 		if err != nil {
 			return err
 		}
-		key := [sha256.Size]byte(checksum(pair[:]...))
-		slot, found := rendered[key]
-		if found {
-			first, err := loadThumbnails(source, unique[slot])
+		song := a.songs[i]
+		if j := first[song.CoverDigest]; j != i {
+			covers[i].Slot = covers[j].Slot
+		} else {
+			slot, err := slots.add(source, song, pair)
 			if err != nil {
 				return err
 			}
-			found = bytes.Equal(first[0], pair[0]) && bytes.Equal(first[1], pair[1])
+			covers[i].Slot = slot
 		}
-		if !found {
-			slot = len(unique)
-			rendered[key] = slot
-			unique = append(unique, song)
+		i++
+		if err := progress(i, len(covers)); err != nil {
+			return err
 		}
-		embedded[song.CoverDigest] = slot
-		covers[i].Slot = slot
 	}
-	a.songs = unique
-	return progress(len(covers), len(covers))
+	a.songs = slots.songs
+	return ctx.Err()
+}
+
+type thumbnailSlots struct {
+	byDigest map[[sha256.Size]byte]int
+	songs    []service.Song
+}
+
+func (s *thumbnailSlots) add(source *os.Root, song service.Song, pair [2][]byte) (int, error) {
+	key := [sha256.Size]byte(checksum(pair[:]...))
+	if slot, ok := s.byDigest[key]; ok {
+		prior, err := loadThumbnails(source, s.songs[slot])
+		if err != nil {
+			return 0, err
+		}
+		if bytes.Equal(prior[0], pair[0]) && bytes.Equal(prior[1], pair[1]) {
+			return slot, nil
+		}
+	}
+	slot := len(s.songs)
+	s.byDigest[key] = slot
+	s.songs = append(s.songs, song)
+	return slot, nil
 }
 
 func (a *artworkUpdate) verify(dir *os.Root) error {
@@ -216,11 +247,11 @@ func (a *artworkUpdate) writeThumbnails(ctx context.Context, source *os.Root, fi
 	if err := progress(service.WritingArtwork, 0); err != nil {
 		return err
 	}
-	for i, song := range a.songs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		pair, err := loadThumbnails(source, song)
+	render := func(i int) ([2][]byte, error) {
+		return loadThumbnails(source, a.songs[i])
+	}
+	done := 0
+	for pair, err := range parallel.Ordered(ctx, len(a.songs), render) {
 		if err != nil {
 			return err
 		}
@@ -229,9 +260,10 @@ func (a *artworkUpdate) writeThumbnails(ctx context.Context, source *os.Root, fi
 				return err
 			}
 		}
-		if err := progress(service.WritingArtwork, i+1); err != nil {
+		done++
+		if err := progress(service.WritingArtwork, done); err != nil {
 			return err
 		}
 	}
-	return nil
+	return ctx.Err()
 }
