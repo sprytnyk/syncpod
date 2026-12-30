@@ -84,7 +84,6 @@ syncpod settings -n voiceover=on
 - **Automatic sync can remove tracks when you connect to iTunes.**
 - On a Shuffle, [set up VoiceOver](docs/voiceover.md) to hear track and
   playlist names.
-- Syncpod doesn't support Sound Check (volume normalization) on the iPod Shuffle.
 
 On Linux, renaming and ejecting require `findmnt`, `busctl` and UDisks2.
 Changing the label unmounts the iPod. Reconnect it and run `syncpod list`.
@@ -115,3 +114,16 @@ Syncpod backs up the database and iTunes preferences in
 
 With Go 1.25 or newer, run `make build` to create `dist/syncpod`.
 Run `make check` to test it.
+
+### Sound Check
+
+Syncpod doesn't support [Sound Check][sound-check] (volume normalization)
+on any iPod. It doesn't calculate volume adjustments or use existing
+ReplayGain or `iTunNORM` tags.
+
+If you need Sound Check, enable it in iTunes and sync your music there.
+On an [iPod Shuffle][shuffle-sound-check], also select **Enable Sound Check**
+on the device's Summary page before syncing.
+
+[sound-check]: https://cdsassets.apple.com/live/6GJYWVAV/user/ma630_ipod_classic_120gb_en.pdf#page=32
+[shuffle-sound-check]: https://support.apple.com/guide/itunes/manage-ipod-shuffle-itns3206/windows

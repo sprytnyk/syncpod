@@ -13,6 +13,18 @@ Trailing samples        1,728
 
 I haven't listened for gaps between songs.
 
+Sound Check on the iPod Video 5.5G
+
+I switched Sound Check off, on and back off. Byte 2838 (0xB16) in
+iPod_Control/Device/Preferences went from 0 to 1 and back to 0.
+
+I then compared SHA-256 checksums before and after turning Sound Check
+on and playing music. All 65 MP3s and iTunesDB matched.
+
+I found ReplayGain values in the LAME headers of 33 MP3s. The Sound Check
+field in iTunesDB (offset 76 in each mhit record) stayed at zero for all
+65 tracks. I didn't measure playback volume.
+
 USB tests on Linux
 
 I synced music, renamed both iPods and cleared their libraries.
