@@ -8,7 +8,7 @@ import (
 )
 
 type Cover struct {
-	Track, Size int
+	Track, Size, Slot int
 }
 
 type ThumbnailFormat struct {
@@ -81,20 +81,20 @@ func (f ThumbnailFormat) reference(offset int) record {
 	return prop.complete()
 }
 
-func imageRecord(id int, persistentID uint64, size int, offsets map[int]int) record {
+func imageRecord(id int, persistentID uint64, cover Cover, sizes map[int]int) record {
 	item := newRecord("mhii", 152)
 	item.put(12, 3)
 	item.put(16, id)
 	le.PutUint64(item[20:], persistentID)
-	item.put(48, size+1)
+	item.put(48, cover.Size+1)
 	item.put(56, 1)
 	item.put(60, 1)
 	const quietNaN = 0x7ff8000000000000
 	le.PutUint64(item[72:], quietNaN)
 	le.PutUint64(item[80:], quietNaN)
 	for _, format := range VideoFormats() {
-		item = append(item, format.reference(offsets[format.ID])...)
-		offsets[format.ID] += format.Size()
+		offset := sizes[format.ID] + cover.Slot*format.Size()
+		item = append(item, format.reference(offset)...)
 	}
 	label := newRecord("mhod", 24)
 	label.put(12, 6)
@@ -118,27 +118,32 @@ func LinkArtwork(metadata, original []byte, covers []Cover) ([]byte, map[int]int
 		return nil, nil, err
 	}
 	next := art.next
-	offsets := make(map[int]int)
-	for _, format := range VideoFormats() {
-		offsets[format.ID] = art.sizes[format.ID]
-		if len(covers) > (math.MaxUint32-offsets[format.ID])/format.Size() {
-			return nil, nil, errors.New("thumbnail file too large")
-		}
-	}
 	if next+len(covers) > math.MaxUint32 {
 		return nil, nil, errors.New("no artwork IDs available")
 	}
+	maxSlots := math.MaxUint32
+	for _, format := range VideoFormats() {
+		maxSlots = min(maxSlots, (math.MaxUint32-art.sizes[format.ID])/format.Size())
+	}
 	updated := slices.Clone(art.images)
+	slots := 0
 	for _, cover := range covers {
 		if cover.Track < 0 || cover.Track >= len(db.Tracks) || !db.MissingArtwork(cover.Track) || cover.Size <= 0 {
 			return nil, nil, errors.New("invalid artwork target")
+		}
+		if cover.Slot < 0 || cover.Slot > slots {
+			return nil, nil, errors.New("invalid thumbnail slot")
+		}
+		slots = max(slots, cover.Slot+1)
+		if slots > maxSlots {
+			return nil, nil, errors.New("thumbnail file too large")
 		}
 		track := db.sections[1].items[cover.Track]
 		le.PutUint16(track[124:], 1)
 		track.put(128, cover.Size)
 		track[164] = 1
 		track.put(352, next)
-		updated = append(updated, imageRecord(next, db.Tracks[cover.Track].PersistentID, cover.Size, offsets)...)
+		updated = append(updated, imageRecord(next, db.Tracks[cover.Track].PersistentID, cover, art.sizes)...)
 		next++
 	}
 	updated.body().put(8, art.images.body().num(8)+len(covers))

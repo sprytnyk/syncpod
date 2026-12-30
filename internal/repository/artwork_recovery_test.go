@@ -40,8 +40,14 @@ func TestInterruptedCoverRepair(t *testing.T) {
 	lib := loadLibrary(t, src, dir)
 	song, err := metadata(src, "One.mp3")
 	must(t, err)
-	batch, err := lib.Prepare(nil, map[string]service.Song{lib.tracks[2].Path: song})
+	must(t, src.WriteFile("Two.mp3", pictureMP3(t, 4, 112), 0600))
+	added, err := metadata(src, "Two.mp3")
 	must(t, err)
+	batch, err := lib.Prepare(t.Context(), []service.Song{added}, map[string]service.Song{lib.tracks[2].Path: song})
+	must(t, err)
+	if batch.Covers != 1 {
+		t.Fatal("repair and new track did not share a cover")
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	formats := itunesdb.VideoFormats()
@@ -56,9 +62,10 @@ func TestInterruptedCoverRepair(t *testing.T) {
 	}
 	must(t, verifyFile(dir, artworkPath, empty))
 	must(t, src.Remove("One.mp3"))
+	must(t, src.Remove("Two.mp3"))
 	mustSync(t, src, dir, io.Discard, io.Discard)
 	recovered := loadLibrary(t, src, dir)
-	if len(recovered.tracks) != len(lib.tracks) || recovered.db.MissingArtwork(2) {
+	if len(recovered.tracks) != len(lib.tracks)+1 || recovered.db.MissingArtwork(2) || recovered.db.MissingArtwork(3) {
 		t.Fatal("repair lost a track or cover")
 	}
 	must(t, verifyFile(dir, lib.tracks[2].Path, pictureMP3(t, 3, 111)))
@@ -78,11 +85,11 @@ func TestInterruptedArtworkSync(t *testing.T) {
 			lib := loadLibrary(t, src, dir)
 			first, err := dir.ReadFile(artworkPath)
 			must(t, err)
-			must(t, src.WriteFile("Two.mp3", pictureMP3(t, 4, 112), 0600))
-			song, err := metadata(src, "Two.mp3")
+			batch, err := lib.Prepare(t.Context(), twoSongsWithSameCover(t, src), nil)
 			must(t, err)
-			batch, err := lib.Prepare([]service.Song{song}, nil)
-			must(t, err)
+			if batch.Covers != 1 {
+				t.Fatalf("planned %d covers for two tracks with identical artwork", batch.Covers)
+			}
 			beforeDatabases := step == "before databases"
 			retry := snapshotArtworkSync(t, lib, batch, first, beforeDatabases)
 			defer retry.Close()
@@ -198,8 +205,8 @@ func snapshotArtworkSync(t *testing.T, lib *itunesLibrary, batch service.Batch, 
 func checkRecoveredCovers(t *testing.T, src, retry *os.Root, lib *itunesLibrary) {
 	t.Helper()
 	current := loadLibrary(t, src, retry)
-	if len(current.tracks) != 4 || current.db.Tracks[2] != lib.db.Tracks[2] ||
-		current.db.MissingArtwork(2) || current.db.MissingArtwork(3) {
+	if len(current.tracks) != 5 || current.db.Tracks[2] != lib.db.Tracks[2] ||
+		current.db.MissingArtwork(2) || current.db.MissingArtwork(3) || current.db.MissingArtwork(4) {
 		t.Fatal("lost original track or missing cover")
 	}
 	data, err := retry.ReadFile(artworkPath)
@@ -208,7 +215,7 @@ func checkRecoveredCovers(t *testing.T, src, retry *os.Root, lib *itunesLibrary)
 	must(t, err)
 	for _, format := range itunesdb.VideoFormats() {
 		if count := art.Thumbnails[format.ID] / format.Size(); count != 2 {
-			t.Fatalf("got %d indexed covers for two tracks with artwork", count)
+			t.Fatalf("got %d stored thumbnails, want two", count)
 		}
 		must(t, verifyFile(retry, artworkDir+"/"+format.Filename(), bytes.Repeat([]byte{0, 248}, format.Size())))
 	}

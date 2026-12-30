@@ -2,6 +2,7 @@ package repository
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -18,9 +19,14 @@ import (
 
 func pictureMP3(t *testing.T, version byte, frames int) []byte {
 	t.Helper()
-	var pic bytes.Buffer
 	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
 	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	return mp3WithImage(t, version, frames, img)
+}
+
+func mp3WithImage(t *testing.T, version byte, frames int, img image.Image) []byte {
+	t.Helper()
+	var pic bytes.Buffer
 	must(t, png.Encode(&pic, img))
 	data := append([]byte("\x01image/png\x00\x03\xff\xfeA\x00\x00\x00"), pic.Bytes()...)
 	safe := func(n int) []byte { return []byte{0, 0, byte(n >> 7), byte(n & 127)} }
@@ -33,6 +39,58 @@ func pictureMP3(t *testing.T, version byte, frames int) []byte {
 	tag = append(tag, 0, 0)
 	tag = append(tag, data...)
 	return append(tag, testMP3Frames(frames)...)
+}
+
+func TestSharedThumbnails(t *testing.T) {
+	src, err := os.OpenRoot(t.TempDir())
+	must(t, err)
+	defer src.Close()
+	dir := deviceWithDatabase(t, "empty.itdb")
+	empty := installEmptyArtwork(t, dir)
+	red := color.RGBA{R: 255, A: 255}
+	cover := image.NewRGBA(image.Rect(0, 0, 200, 200))
+	for y := range 200 {
+		for x := range 200 {
+			cover.SetRGBA(x, y, red)
+		}
+	}
+	must(t, src.WriteFile("A.mp3", pictureMP3(t, 3, 110), 0600))
+	cover.SetRGBA(0, 0, color.RGBA{B: 255, A: 255})
+	must(t, src.WriteFile("B.mp3", mp3WithImage(t, 4, 111, cover), 0600))
+	cover.SetRGBA(0, 0, red)
+	must(t, src.WriteFile("C.mp3", mp3WithImage(t, 4, 112, cover), 0600))
+	must(t, src.WriteFile("D.mp3", pictureMP3(t, 4, 113), 0600))
+
+	var out bytes.Buffer
+	mustSync(t, src, dir, &out, io.Discard, "-n")
+	if !strings.Contains(out.String(), "Would write 2 album covers.") {
+		t.Fatal(out.String())
+	}
+	must(t, verifyFile(dir, artworkPath, empty))
+	out.Reset()
+	mustSync(t, src, dir, &out, io.Discard, "--verify")
+	if !strings.Contains(out.String(), "Writing album covers... 2/2") {
+		t.Fatal(out.String())
+	}
+	for _, f := range itunesdb.VideoFormats() {
+		want := bytes.Repeat([]byte{0, 248}, f.Size())
+		if f.Side == 200 {
+			copy(want[f.Size():], []byte{31, 0})
+		}
+		must(t, verifyFile(dir, artworkDir+"/"+f.Filename(), want))
+	}
+	lib := loadLibrary(t, src, dir)
+	for i := range 4 {
+		if lib.db.MissingArtwork(i) {
+			t.Fatalf("missing artwork on track %d", i)
+		}
+	}
+	first, err := dir.ReadFile(artworkPath)
+	must(t, err)
+	mustSync(t, src, dir, io.Discard, io.Discard)
+	must(t, verifyFile(dir, artworkPath, first))
+	clearCLI(t, dir, confirm(dir), 0)
+	assertNoStaging(t, dir)
 }
 
 func TestArtworkRepairAndAppend(t *testing.T) {
@@ -74,7 +132,7 @@ func TestArtworkRepairAndAppend(t *testing.T) {
 	must(t, src.WriteFile("Two.mp3", pictureMP3(t, 4, 112), 0600))
 	song, err := metadata(src, "Two.mp3")
 	must(t, err)
-	batch, err := current.Prepare([]service.Song{song}, nil)
+	batch, err := current.Prepare(t.Context(), []service.Song{song}, nil)
 	must(t, err)
 	if batch.Covers != 1 || batch.Required < uint64(song.Size+100000) {
 		t.Fatal("incorrect artwork space estimate")
@@ -108,6 +166,39 @@ func TestArtworkRepairAndAppend(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestSharedCoverPlan(t *testing.T) {
+	src, dir := testMusic(t), deviceWithDatabase(t, "empty.itdb")
+	empty := installEmptyArtwork(t, dir)
+	lib := loadLibrary(t, src, dir)
+	songs := twoSongsWithSameCover(t, src)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := lib.Prepare(ctx, songs, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+	batch, err := lib.Prepare(t.Context(), songs, nil)
+	must(t, err)
+	songs[0].CoverSize, songs[1].CoverSize = 0, 0
+	plain, err := lib.Prepare(t.Context(), songs, nil)
+	must(t, err)
+	want := uint64(2*len(empty) + 2*600 + 100000)
+	if batch.Covers != 1 || batch.Required != plain.Required+want {
+		t.Fatalf("planned %d covers and %d extra bytes, want one cover and %d bytes", batch.Covers, batch.Required-plain.Required, want)
+	}
+}
+
+func twoSongsWithSameCover(t *testing.T, src *os.Root) []service.Song {
+	t.Helper()
+	var songs []service.Song
+	for i, name := range []string{"Two.mp3", "Three.mp3"} {
+		must(t, src.WriteFile(name, pictureMP3(t, 4, 112+i), 0600))
+		song, err := metadata(src, name)
+		must(t, err)
+		songs = append(songs, song)
+	}
+	return songs
 }
 
 func TestShuffleIgnoresEmbeddedPictures(t *testing.T) {

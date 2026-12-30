@@ -101,7 +101,7 @@ type Backend interface {
 	Recover(context.Context, bool) (string, error)
 	PendingArtwork() ArtworkRecovery
 	CleanTemps() error
-	Prepare([]Song, map[string]Song) (Batch, error)
+	Prepare(context.Context, []Song, map[string]Song) (Batch, error)
 	PrepareVoiceOver(context.Context, string) (VoiceOverPlan, error)
 	PrepareClear(context.Context) (ClearPlan, error)
 	CacheChanged() bool
@@ -210,7 +210,7 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 }
 
 func addSongs(ctx context.Context, repo Repository, req Request, result scanResult, report Reporter) error {
-	batch, err := repo.Prepare(result.songs, result.repairs)
+	batch, err := repo.Prepare(ctx, result.songs, result.repairs)
 	if err != nil {
 		return err
 	}

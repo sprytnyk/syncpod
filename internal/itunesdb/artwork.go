@@ -41,17 +41,16 @@ func parseArtwork(data []byte) (artworkIndex, error) {
 	if err != nil || len(rest) != 0 || formats.num(8) != 2 {
 		return artworkIndex{}, invalid
 	}
-	frameSize := make(map[int]int)
-	for _, format := range VideoFormats() {
-		frameSize[format.ID] = format.Size()
+	video := VideoFormats()
+	byID := map[int]int{video[0].ID: 0, video[1].ID: 1}
+	if files[0].num(16) == files[1].num(16) {
+		return artworkIndex{}, invalid
 	}
-	offsets := make(map[int]map[int]bool)
 	for _, f := range files {
-		id := f.num(16)
-		if frameSize[id] == 0 || frameSize[id] != f.num(20) || offsets[id] != nil {
+		i, ok := byID[f.num(16)]
+		if !ok || f.num(20) != video[i].Size() {
 			return artworkIndex{}, invalid
 		}
-		offsets[id] = make(map[int]bool)
 	}
 	images := sets[0].body()
 	items, rest, err := records(images.body(), "mhii", images.num(8), 28)
@@ -59,12 +58,14 @@ func parseArtwork(data []byte) (artworkIndex, error) {
 		return artworkIndex{}, invalid
 	}
 	next := max(100, root.num(28))
+	offsets := [2]map[int][2]int{{}, {}}
 	for _, item := range items {
 		next = max(next, item.num(16)+1)
 		props, rest, err := records(item.body(), "mhod", item.num(12), 16)
 		if err != nil || len(rest) != 0 {
 			return artworkIndex{}, invalid
 		}
+		pair := [2]int{-1, -1}
 		for _, prop := range props {
 			if prop.kind() == 6 {
 				continue
@@ -73,23 +74,33 @@ func parseArtwork(data []byte) (artworkIndex, error) {
 			if prop.kind() != 2 || err != nil || len(rest) != 0 {
 				return artworkIndex{}, invalid
 			}
-			id, offset := thumb.num(16), thumb.num(20)
-			size := frameSize[id]
-			if size == 0 || thumb.num(24) != size || offset%size != 0 || offsets[id][offset] {
+			i, ok := byID[thumb.num(16)]
+			size, offset := video[i].Size(), thumb.num(20)
+			if !ok || pair[i] != -1 || thumb.num(24) != size || offset%size != 0 {
 				return artworkIndex{}, invalid
 			}
-			offsets[id][offset] = true
+			pair[i] = offset
+		}
+		for i, offset := range pair {
+			if offset < 0 {
+				continue
+			}
+			if prior, ok := offsets[i][offset]; ok && (prior != pair || pair[0] < 0 || pair[1] < 0) {
+				return artworkIndex{}, invalid
+			}
+			offsets[i][offset] = pair
 		}
 	}
 	sizes := make(map[int]int)
-	for id, frames := range offsets {
-		for i := range len(frames) {
-			if !frames[i*frameSize[id]] {
+	for i, frames := range offsets {
+		format := video[i]
+		for slot := range len(frames) {
+			if _, ok := frames[slot*format.Size()]; !ok {
 				return artworkIndex{}, invalid
 			}
 		}
 		if len(frames) > 0 {
-			sizes[id] = len(frames) * frameSize[id]
+			sizes[format.ID] = len(frames) * format.Size()
 		}
 	}
 	return artworkIndex{root: root, images: sets[0], albums: sets[1], formats: sets[2], next: next, sizes: sizes}, nil

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -27,7 +28,7 @@ type artworkUpdate struct {
 	sizes             map[int]int
 }
 
-func (p *installation) planArtwork(repairs map[string]service.Song, batch *service.Batch) error {
+func (p *installation) planArtwork(ctx context.Context, repairs map[string]service.Song, batch *service.Batch) error {
 	if p.lib.shuffle != nil {
 		return nil
 	}
@@ -71,6 +72,9 @@ func (p *installation) planArtwork(repairs map[string]service.Song, batch *servi
 	} else if err != nil {
 		return err
 	}
+	if err := art.assignSlots(ctx, p.source, covers); err != nil {
+		return err
+	}
 	art.updated, art.sizes, err = itunesdb.LinkArtwork(p.updated, art.original, covers)
 	if err != nil {
 		return err
@@ -78,7 +82,7 @@ func (p *installation) planArtwork(repairs map[string]service.Song, batch *servi
 	for _, format := range itunesdb.VideoFormats() {
 		name := artworkDir + "/" + format.Filename()
 		size := art.sizes[format.ID]
-		added := uint64(len(covers) * format.Size())
+		added := uint64(len(art.songs) * format.Size())
 		batch.Required += added
 		if size != 0 {
 			batch.Required += added
@@ -95,8 +99,45 @@ func (p *installation) planArtwork(repairs map[string]service.Song, batch *servi
 		}
 	}
 	batch.Required += uint64(len(art.original) + len(art.updated))
-	batch.Covers = len(covers)
+	batch.Covers = len(art.songs)
 	p.artwork = &art
+	return nil
+}
+
+func (a *artworkUpdate) assignSlots(ctx context.Context, source *os.Root, covers []itunesdb.Cover) error {
+	embedded := make(map[[sha256.Size]byte]int)
+	rendered := make(map[[sha256.Size]byte]int)
+	unique := a.songs[:0]
+	for i, song := range a.songs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if slot, ok := embedded[song.CoverDigest]; ok {
+			covers[i].Slot = slot
+			continue
+		}
+		pair, err := loadThumbnails(source, song)
+		if err != nil {
+			return err
+		}
+		key := [sha256.Size]byte(checksum(pair[:]...))
+		slot, found := rendered[key]
+		if found {
+			first, err := loadThumbnails(source, unique[slot])
+			if err != nil {
+				return err
+			}
+			found = bytes.Equal(first[0], pair[0]) && bytes.Equal(first[1], pair[1])
+		}
+		if !found {
+			slot = len(unique)
+			rendered[key] = slot
+			unique = append(unique, song)
+		}
+		embedded[song.CoverDigest] = slot
+		covers[i].Slot = slot
+	}
+	a.songs = unique
 	return nil
 }
 
@@ -116,7 +157,6 @@ func (a *artworkUpdate) verify(dir *os.Root) error {
 type stagedThumbnail struct {
 	file *os.File
 	hash hash.Hash
-	side int
 }
 
 func (a *artworkUpdate) stage(ctx context.Context, source, dir *os.Root, metadata []byte, progress service.Progress) (string, error) {
@@ -144,7 +184,7 @@ func (a *artworkUpdate) stage(ctx context.Context, source, dir *os.Root, metadat
 			return "", err
 		}
 		defer f.Close()
-		files = append(files, stagedThumbnail{f, sha256.New(), format.Side})
+		files = append(files, stagedThumbnail{f, sha256.New()})
 	}
 	if err := a.writeThumbnails(ctx, source, files, progress); err != nil {
 		return "", err
@@ -177,12 +217,12 @@ func (a *artworkUpdate) writeThumbnails(ctx context.Context, source *os.Root, fi
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		img, err := loadCover(source, song)
+		pair, err := loadThumbnails(source, song)
 		if err != nil {
-			return fmt.Errorf("read cover for %s: %w", song.Source, err)
+			return err
 		}
-		for _, f := range files {
-			if _, err := io.MultiWriter(f.file, f.hash).Write(thumbnail(img, f.side)); err != nil {
+		for j, f := range files {
+			if _, err := io.MultiWriter(f.file, f.hash).Write(pair[j]); err != nil {
 				return err
 			}
 		}

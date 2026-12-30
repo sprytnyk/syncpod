@@ -191,7 +191,7 @@ func (l *itunesLibrary) newInstallation(songs []service.Song) (*installation, er
 	}, nil
 }
 
-func (l *itunesLibrary) Prepare(songs []service.Song, repairs map[string]service.Song) (service.Batch, error) {
+func (l *itunesLibrary) Prepare(ctx context.Context, songs []service.Song, repairs map[string]service.Song) (service.Batch, error) {
 	p, err := l.newInstallation(songs)
 	if err != nil {
 		return service.Batch{}, err
@@ -201,7 +201,7 @@ func (l *itunesLibrary) Prepare(songs []service.Song, repairs map[string]service
 		return service.Batch{}, err
 	}
 	batch.Required += uint64(len(p.original) + len(p.updated) + len(p.playback) + len(p.newPlayback))
-	if err := p.planArtwork(repairs, &batch); err != nil {
+	if err := p.planArtwork(ctx, repairs, &batch); err != nil {
 		return service.Batch{}, err
 	}
 	batch.Install = p.install

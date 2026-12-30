@@ -31,7 +31,9 @@ Linux, macOS or Windows.
 Syncpod scans your music directory and its subdirectories, skips duplicates
 and keeps existing tracks and playlists.
 
-On an iPod Video, syncpod uses JPEG and PNG covers embedded in MP3s.
+On an iPod Video, syncpod makes 100×100 and 200×200 thumbnails from JPEG
+and PNG covers embedded in MP3s. Within one sync, tracks share a pair
+when both thumbnails match. Syncpod leaves earlier covers in place.
 
 For new MP3s with a valid LAME tag in the Xing or Info header, syncpod
 writes gapless playback timing to the iPod without changing the audio.

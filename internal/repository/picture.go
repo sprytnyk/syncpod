@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"os"
 
+	"syncpod/internal/itunesdb"
 	"syncpod/internal/service"
 )
 
@@ -59,6 +61,18 @@ func loadCover(src *os.Root, song service.Song) (image.Image, error) {
 	}
 	img, _, err := image.Decode(bytes.NewReader(pic))
 	return img, err
+}
+
+func loadThumbnails(src *os.Root, song service.Song) ([2][]byte, error) {
+	var pair [2][]byte
+	img, err := loadCover(src, song)
+	if err != nil {
+		return pair, fmt.Errorf("read cover for %s: %w", song.Source, err)
+	}
+	for i, format := range itunesdb.VideoFormats() {
+		pair[i] = thumbnail(img, format.Side)
+	}
+	return pair, nil
 }
 
 func thumbnail(img image.Image, side int) []byte {
