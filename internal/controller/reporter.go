@@ -54,13 +54,14 @@ func (r *reporter) Library(name string, tracks int) error {
 }
 
 func (r *reporter) ScanProgress(done, total int) error {
-	if r.dryRun && !r.verbose && !r.inline {
-		return nil
-	}
 	if total == 0 {
 		return r.progressLine("No MP3s found.", true)
 	}
 	return r.countProgress("Scanning MP3s", done, total)
+}
+
+func (r *reporter) PreparingCovers(done, total int) error {
+	return r.countProgress("Preparing album covers", done, total)
 }
 
 func (r *reporter) FinalizeProgress(done, total int) error {
@@ -123,6 +124,9 @@ func (r *reporter) Progress(p service.TransferProgress) error {
 
 func (r *reporter) progressLine(line string, complete bool) error {
 	if !r.inline {
+		if r.dryRun && !r.verbose {
+			return nil
+		}
 		_, err := fmt.Fprintln(r.out, line)
 		return err
 	}

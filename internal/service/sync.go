@@ -65,6 +65,7 @@ const (
 	WritingArtwork
 )
 
+type CountProgress func(done, total int) error
 type Progress func(Action, int) error
 
 type TransferProgress struct {
@@ -101,7 +102,7 @@ type Backend interface {
 	Recover(context.Context, bool) (string, error)
 	PendingArtwork() ArtworkRecovery
 	CleanTemps() error
-	Prepare(context.Context, []Song, map[string]Song) (Batch, error)
+	Prepare(context.Context, []Song, map[string]Song, CountProgress) (Batch, error)
 	PrepareVoiceOver(context.Context, string) (VoiceOverPlan, error)
 	PrepareClear(context.Context) (ClearPlan, error)
 	CacheChanged() bool
@@ -112,6 +113,7 @@ type Reporter interface {
 	CheckingDatabase() error
 	Library(name string, tracks int) error
 	ScanProgress(done, total int) error
+	PreparingCovers(done, total int) error
 	Skipped(path string)
 	Failed(path string, err error)
 	Space(required, free uint64)
@@ -210,7 +212,7 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 }
 
 func addSongs(ctx context.Context, repo Repository, req Request, result scanResult, report Reporter) error {
-	batch, err := repo.Prepare(ctx, result.songs, result.repairs)
+	batch, err := repo.Prepare(ctx, result.songs, result.repairs, report.PreparingCovers)
 	if err != nil {
 		return err
 	}

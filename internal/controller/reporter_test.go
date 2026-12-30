@@ -223,6 +223,26 @@ func TestRedirectedScanProgress(t *testing.T) {
 	}
 }
 
+func TestPreparingCovers(t *testing.T) {
+	var plain, verbose bytes.Buffer
+	for _, r := range []*reporter{{out: &plain, inline: true}, {out: &verbose, verbose: true}} {
+		for done := 0; done <= 9256; done++ {
+			if err := r.PreparingCovers(done, 9256); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !strings.Contains(plain.String(), "\rPreparing album covers... 1/9256 (0%)\r") ||
+		!strings.HasSuffix(plain.String(), "\rPreparing album covers... 9256/9256 (100%)\n") {
+		t.Fatal("missing inline cover progress")
+	}
+	lines := strings.Split(strings.TrimSpace(verbose.String()), "\n")
+	if len(lines) != 11 || lines[0] != "Preparing album covers... 0/9256 (0%)" ||
+		lines[5] != "Preparing album covers... 4628/9256 (50%)" || lines[10] != "Preparing album covers... 9256/9256 (100%)" {
+		t.Fatalf("verbose cover progress %q", verbose.String())
+	}
+}
+
 func TestInlineClearProgress(t *testing.T) {
 	var out bytes.Buffer
 	r := reporter{out: &out, inline: true}

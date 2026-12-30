@@ -43,7 +43,7 @@ func TestInterruptedCoverRepair(t *testing.T) {
 	must(t, src.WriteFile("Two.mp3", pictureMP3(t, 4, 112), 0600))
 	added, err := metadata(src, "Two.mp3")
 	must(t, err)
-	batch, err := lib.Prepare(t.Context(), []service.Song{added}, map[string]service.Song{lib.tracks[2].Path: song})
+	batch, err := lib.Prepare(t.Context(), []service.Song{added}, map[string]service.Song{lib.tracks[2].Path: song}, ignoreCount)
 	must(t, err)
 	if batch.Covers != 1 {
 		t.Fatal("repair and new track did not share a cover")
@@ -85,7 +85,7 @@ func TestInterruptedArtworkSync(t *testing.T) {
 			lib := loadLibrary(t, src, dir)
 			first, err := dir.ReadFile(artworkPath)
 			must(t, err)
-			batch, err := lib.Prepare(t.Context(), twoSongsWithSameCover(t, src), nil)
+			batch, err := lib.Prepare(t.Context(), twoSongsWithSameCover(t, src), nil, ignoreCount)
 			must(t, err)
 			if batch.Covers != 1 {
 				t.Fatalf("planned %d covers for two tracks with identical artwork", batch.Covers)

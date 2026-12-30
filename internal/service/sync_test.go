@@ -40,7 +40,7 @@ func (r *testRepository) ReadSource(path string) (Song, error) {
 	return Song{Source: path}, nil
 }
 
-func (r *testRepository) Prepare(_ context.Context, songs []Song, _ map[string]Song) (Batch, error) {
+func (r *testRepository) Prepare(_ context.Context, songs []Song, _ map[string]Song, _ CountProgress) (Batch, error) {
 	r.calls = append(r.calls, "prepare")
 	return Batch{
 		Transfers: []Transfer{{Source: songs[0].Source}},
@@ -87,6 +87,7 @@ type testReport struct {
 func (*testReport) Artwork(int, int) error         { return nil }
 func (*testReport) CheckingDatabase() error        { return nil }
 func (*testReport) Library(string, int) error      { return nil }
+func (*testReport) PreparingCovers(int, int) error { return nil }
 func (*testReport) ScanProgress(int, int) error    { return nil }
 func (*testReport) Skipped(string)                 {}
 func (*testReport) Failed(string, error)           {}

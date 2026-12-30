@@ -17,6 +17,8 @@ import (
 	"syncpod/internal/service"
 )
 
+func ignoreCount(int, int) error { return nil }
+
 func pictureMP3(t *testing.T, version byte, frames int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
@@ -63,13 +65,19 @@ func TestSharedThumbnails(t *testing.T) {
 
 	var out bytes.Buffer
 	mustSync(t, src, dir, &out, io.Discard, "-n")
-	if !strings.Contains(out.String(), "Would write 2 album covers.") {
+	if strings.Contains(out.String(), "Preparing") || !strings.Contains(out.String(), "Would write 2 album covers.") {
 		t.Fatal(out.String())
 	}
 	must(t, verifyFile(dir, artworkPath, empty))
+	const preparation = "Scanning MP3s... 4/4 (100%)\nPreparing album covers... 0/4 (0%)\nPreparing album covers... 4/4 (100%)\n"
+	out.Reset()
+	mustSync(t, src, dir, &out, io.Discard, "-n", "--verbose")
+	if !strings.Contains(out.String(), preparation) {
+		t.Fatal(out.String())
+	}
 	out.Reset()
 	mustSync(t, src, dir, &out, io.Discard, "--verify")
-	if !strings.Contains(out.String(), "Writing album covers... 2/2") {
+	if !strings.Contains(out.String(), preparation) || !strings.Contains(out.String(), "Writing album covers... 2/2") {
 		t.Fatal(out.String())
 	}
 	for _, f := range itunesdb.VideoFormats() {
@@ -112,7 +120,8 @@ func TestArtworkRepairAndAppend(t *testing.T) {
 	must(t, verifyFile(dir, databasePath, original.original))
 	out.Reset()
 	mustSync(t, src, dir, &out, &out)
-	if strings.Contains(out.String(), "Copied") || !strings.Contains(out.String(), "Writing album covers... 1/1") {
+	if strings.Contains(out.String(), "Copied") || !strings.Contains(out.String(), "Preparing album covers... 1/1") ||
+		!strings.Contains(out.String(), "Writing album covers... 1/1") {
 		t.Fatal(out.String())
 	}
 	current := loadLibrary(t, src, dir)
@@ -132,7 +141,7 @@ func TestArtworkRepairAndAppend(t *testing.T) {
 	must(t, src.WriteFile("Two.mp3", pictureMP3(t, 4, 112), 0600))
 	song, err := metadata(src, "Two.mp3")
 	must(t, err)
-	batch, err := current.Prepare(t.Context(), []service.Song{song}, nil)
+	batch, err := current.Prepare(t.Context(), []service.Song{song}, nil, ignoreCount)
 	must(t, err)
 	if batch.Covers != 1 || batch.Required < uint64(song.Size+100000) {
 		t.Fatal("incorrect artwork space estimate")
@@ -175,13 +184,24 @@ func TestSharedCoverPlan(t *testing.T) {
 	songs := twoSongsWithSameCover(t, src)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := lib.Prepare(ctx, songs, nil); !errors.Is(err, context.Canceled) {
+	if _, err := lib.Prepare(ctx, songs, nil, ignoreCount); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected cancellation, got %v", err)
 	}
-	batch, err := lib.Prepare(t.Context(), songs, nil)
+	stop := func(done, total int) error {
+		if done == 1 {
+			return io.ErrClosedPipe
+		}
+		return nil
+	}
+	if _, err := lib.Prepare(t.Context(), songs, nil, stop); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("expected progress error, got %v", err)
+	}
+	batch, err := lib.Prepare(t.Context(), songs, nil, ignoreCount)
 	must(t, err)
 	songs[0].CoverSize, songs[1].CoverSize = 0, 0
-	plain, err := lib.Prepare(t.Context(), songs, nil)
+	plain, err := lib.Prepare(t.Context(), songs, nil, func(int, int) error {
+		return errors.New("unexpected progress for tracks without covers")
+	})
 	must(t, err)
 	want := uint64(2*len(empty) + 2*600 + 100000)
 	if batch.Covers != 1 || batch.Required != plain.Required+want {

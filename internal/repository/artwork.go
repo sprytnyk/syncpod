@@ -28,7 +28,7 @@ type artworkUpdate struct {
 	sizes             map[int]int
 }
 
-func (p *installation) planArtwork(ctx context.Context, repairs map[string]service.Song, batch *service.Batch) error {
+func (p *installation) planArtwork(ctx context.Context, repairs map[string]service.Song, batch *service.Batch, progress service.CountProgress) error {
 	if p.lib.shuffle != nil {
 		return nil
 	}
@@ -72,7 +72,7 @@ func (p *installation) planArtwork(ctx context.Context, repairs map[string]servi
 	} else if err != nil {
 		return err
 	}
-	if err := art.assignSlots(ctx, p.source, covers); err != nil {
+	if err := art.assignSlots(ctx, p.source, covers, progress); err != nil {
 		return err
 	}
 	art.updated, art.sizes, err = itunesdb.LinkArtwork(p.updated, art.original, covers)
@@ -104,12 +104,15 @@ func (p *installation) planArtwork(ctx context.Context, repairs map[string]servi
 	return nil
 }
 
-func (a *artworkUpdate) assignSlots(ctx context.Context, source *os.Root, covers []itunesdb.Cover) error {
+func (a *artworkUpdate) assignSlots(ctx context.Context, source *os.Root, covers []itunesdb.Cover, progress service.CountProgress) error {
 	embedded := make(map[[sha256.Size]byte]int)
 	rendered := make(map[[sha256.Size]byte]int)
 	unique := a.songs[:0]
 	for i, song := range a.songs {
 		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := progress(i, len(covers)); err != nil {
 			return err
 		}
 		if slot, ok := embedded[song.CoverDigest]; ok {
@@ -138,7 +141,7 @@ func (a *artworkUpdate) assignSlots(ctx context.Context, source *os.Root, covers
 		covers[i].Slot = slot
 	}
 	a.songs = unique
-	return nil
+	return progress(len(covers), len(covers))
 }
 
 func (a *artworkUpdate) verify(dir *os.Root) error {
