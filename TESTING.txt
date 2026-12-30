@@ -40,7 +40,17 @@ Failed                     1
 Copy speed         10.7 MB/s
 Copy time         1h 52m 22s
 
-I repaired and verified the MP3 that failed.
+I repaired and verified the MP3 that failed, then synced the library again.
+
+Source tracks          9,257
+Tracks copied          9,256
+Data copied         72.31 GB
+Skipped duplicate          1
+Tracks with covers     9,247
+Distinct covers        6,987
+Copy speed         10.8 MB/s
+Copy time         1h 51m 53s
+Total time    1h 57m 45.796s
 
 iPod Shuffle 4G (A1373)
 
