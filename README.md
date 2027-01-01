@@ -23,8 +23,27 @@ A standalone, cross-platform MP3 sync tool for classic iPods, with native
 Shuffle playback and VoiceOver support. No iTunes, libgpod or configuration
 required.
 
-[Download syncpod](https://github.com/sprytnyk/syncpod/releases/latest) for
-Linux, macOS or Windows.
+## Install
+
+[Download syncpod](https://github.com/sprytnyk/syncpod/releases/latest)
+for Linux, macOS or Windows. On macOS, choose `darwin_arm64` for Apple
+silicon or `darwin_amd64` for Intel.
+
+<details>
+<summary>Verify a download</summary>
+
+Save `SHA256SUMS` and `SHA256SUMS.asc` from the same release beside the
+archive. With the signing key in your GnuPG keyring, run this command in
+that directory using GNU `sha256sum`.
+
+```sh
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS
+```
+
+</details>
+
+Unpack the archive. Put `syncpod` on your `PATH` or run `./syncpod` from
+the unpacked directory. On Windows, run `.\syncpod.exe` in PowerShell.
 
 ## Sync music
 

@@ -123,16 +123,38 @@ is absent, sign with permission using
 Always run `gpg --verify SHA256SUMS.asc SHA256SUMS` and confirm the
 primary key. Stop on invalid signatures.
 
-## Draft or publish
+## Write the release notes
 
-Write `RELEASE_NOTES.md` in the release directory, preserving existing
-edits. Lead with breaking changes, required actions and user-visible
-fixes. Include a comparison link for the previous stable tag if available
-and a verification command for the downloaded archive.
+Review `git log "$previous..$commit"`, including changes from failed releases.
+For a first release, use the full history. Check existing notes against
+that history and keep the user's edits. Create `dist/vX.Y.Z/RELEASE_NOTES.md`
+only if missing.
+
+Use `### Breaking changes`, `### Added`, `### Fixed` and `### Changed` in
+that order. Skip empty sections. Lead with any required action. Write one
+short bullet per change users will notice. Skip introductions, internal
+work and routine dependency updates. Keep installation steps in the README.
+
+Mention changes to device support, defaults, duplicates, backups or recovery.
+
+End with this Markdown. Use `$previous` for `PREVIOUS_TAG` and `$tag` for `vX.Y.Z`.
+For a first release, omit the separator and the full changelog link.
+
+````md
+### Verify a download
+
+Put `SHA256SUMS` and `SHA256SUMS.asc` in the same directory as the archive.
+With the signing key in your GnuPG keyring, run this command there using
+GNU `sha256sum`.
 
 ```sh
 gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS
 ```
+
+[What I tested](https://github.com/sprytnyk/syncpod/blob/vX.Y.Z/TESTING.txt) · [Full changelog from PREVIOUS_TAG to vX.Y.Z](https://github.com/sprytnyk/syncpod/compare/PREVIOUS_TAG...vX.Y.Z)
+````
+
+## Draft or publish
 
 Show the notes and ask whether to keep files local, save a draft or publish
 unless the user has already chosen. Recheck the remote tag ID and release
