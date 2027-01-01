@@ -177,6 +177,18 @@ func TestTransferProgress(t *testing.T) {
 	})
 }
 
+func TestCheckSpace(t *testing.T) {
+	const reserve = 256 << 20
+	if err := CheckSpace(100, reserve+100); err != nil {
+		t.Fatal(err)
+	}
+	for _, required := range []uint64{101, reserve + 101, ^uint64(0)} {
+		if err := CheckSpace(required, reserve+100); err == nil || err.Error() != "insufficient space with a 256 MiB reserve" {
+			t.Errorf("required %d, got %v", required, err)
+		}
+	}
+}
+
 func TestSyncWithInjectedRepository(t *testing.T) {
 	const enough = 100 + (256 << 20)
 	for _, tc := range []struct {

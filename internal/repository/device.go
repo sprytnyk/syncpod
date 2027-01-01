@@ -142,10 +142,7 @@ func checkWriteSpace(dir *os.Root, size int) error {
 	if err != nil {
 		return err
 	}
-	if free < service.SpaceReserve+uint64(size) {
-		return errors.New("insufficient space with a 256 MiB reserve")
-	}
-	return nil
+	return service.CheckSpace(uint64(size), free)
 }
 
 func (p *musicTransfer) songPath(s service.Song, dir string, used map[string]bool, unlisted map[string][]string) (string, error) {

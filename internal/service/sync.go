@@ -21,8 +21,6 @@ type UnverifiedUpdate struct {
 func (e *UnverifiedUpdate) Error() string { return e.Err.Error() }
 func (e *UnverifiedUpdate) Unwrap() error { return e.Err }
 
-const SpaceReserve = 256 << 20
-
 type Device struct {
 	Name, Mount string
 }
@@ -222,14 +220,22 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 	return ctx.Err()
 }
 
+func CheckSpace(required, free uint64) error {
+	const reserveMiB = 256
+	if free < required || free-required < reserveMiB<<20 {
+		return fmt.Errorf("insufficient space with a %d MiB reserve", reserveMiB)
+	}
+	return nil
+}
+
 func addSongs(ctx context.Context, repo Repository, req Request, result scanResult, report Reporter) error {
 	batch, err := repo.Prepare(ctx, result.songs, result.repairs, report.PreparingCovers)
 	if err != nil {
 		return err
 	}
 	report.Space(batch.Required, batch.Free)
-	if batch.Required+SpaceReserve > batch.Free {
-		return errors.New("insufficient space with a 256 MiB reserve")
+	if err := CheckSpace(batch.Required, batch.Free); err != nil {
+		return err
 	}
 	if req.DryRun {
 		if batch.Covers > 0 {
