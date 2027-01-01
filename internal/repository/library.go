@@ -299,7 +299,13 @@ func (p *databaseUpdate) publish(ctx context.Context, backup string, reused map[
 	var created []createdFile
 	replaced := false
 	defer func() {
-		if replaced || p.verifyOriginal() != nil {
+		if replaced {
+			if err != nil {
+				err = &service.UnverifiedUpdate{Err: err}
+			}
+			return
+		}
+		if p.verifyOriginal() != nil {
 			return
 		}
 		for _, file := range created {

@@ -14,6 +14,13 @@ import (
 var ErrTracksFailed = errors.New("some tracks failed")
 var ErrArtworkPending = errors.New("music saved. Sync again to finish writing album covers")
 
+type UnverifiedUpdate struct {
+	Err error
+}
+
+func (e *UnverifiedUpdate) Error() string { return e.Err.Error() }
+func (e *UnverifiedUpdate) Unwrap() error { return e.Err }
+
 const SpaceReserve = 256 << 20
 
 type Device struct {
@@ -187,6 +194,10 @@ func (s *Service) Sync(ctx context.Context, req Request, report Reporter) error 
 	added := len(result.songs)
 	if added > 0 || len(result.repairs) > 0 {
 		if err := addSongs(ctx, repo, req, result, report); err != nil {
+			var unverified *UnverifiedUpdate
+			if errors.As(err, &unverified) {
+				return err
+			}
 			if errors.Is(err, ErrArtworkPending) {
 				report.Summary(added, result.skipped, result.failed)
 			} else {

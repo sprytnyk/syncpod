@@ -13,12 +13,12 @@ import (
 	"syncpod/internal/service"
 )
 
-type watchArtwork struct {
+type observedContext struct {
 	context.Context
 	observe func()
 }
 
-func (w watchArtwork) Err() error {
+func (w observedContext) Err() error {
 	w.observe()
 	return w.Context.Err()
 }
@@ -51,7 +51,7 @@ func TestInterruptedCoverRepair(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	formats := itunesdb.VideoFormats()
-	stop := watchArtwork{ctx, func() {
+	stop := observedContext{ctx, func() {
 		if _, err := dir.Stat(artworkDir + "/" + formats[0].Filename()); err == nil {
 			cancel()
 		}
@@ -173,7 +173,7 @@ func snapshotArtworkSync(t *testing.T, lib *itunesLibrary, batch service.Batch, 
 		must(t, os.CopyFS(snapshot, dir.FS()))
 		saved = true
 	}
-	ctx := watchArtwork{t.Context(), func() {
+	ctx := observedContext{t.Context(), func() {
 		if saved || beforeDatabases {
 			return
 		}
